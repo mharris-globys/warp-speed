@@ -60,7 +60,7 @@ canvas {
 .place {
   position: fixed;
   left: 28px;
-  bottom: calc(var(--dock, 130px) + 36px);
+  bottom: calc(var(--dock, 0px) + 28px);
   max-width: min(80vw, 560px);
   padding-left: 14px;
   border-left: 2px solid var(--hot);
@@ -78,9 +78,6 @@ canvas {
   opacity: 1;
   clip-path: inset(-12px -12px -12px -4px);
 }
-.idle .place {
-  bottom: 28px;
-}
 .place h1 {
   font-size: clamp(22px, 2.8vw, 38px);
   font-weight: 500;
@@ -93,20 +90,28 @@ canvas {
   margin: 4px 0 0;
   color: #d5deee;
 }
-.full {
+.top {
   position: fixed;
   right: 24px;
   top: 20px;
   z-index: 1;
-  width: 40px;
-  height: 40px;
+  display: flex;
+  gap: 8px;
+}
+.top button {
+  width: 44px;
+  height: 44px;
   padding: 0;
   background: var(--glass);
   transition: opacity 0.5s;
 }
-.full svg {
-  width: 18px;
-  height: 18px;
+.top button[aria-expanded='true'] {
+  background: #24395f;
+  border-color: #8fb0e6;
+}
+.top svg {
+  width: 20px;
+  height: 20px;
   display: block;
   margin: auto;
   fill: none;
@@ -119,7 +124,7 @@ canvas {
 .full[aria-pressed='true'] .in {
   display: none;
 }
-.idle .full:not(:focus-visible) {
+.idle .top button:not(:focus-visible) {
   opacity: 0;
 }
 .hud {
@@ -154,25 +159,16 @@ canvas {
   background: var(--glass);
   border: 1px solid var(--line);
   border-radius: 6px;
-  transition: opacity 0.5s;
+  max-height: calc(100% - 92px);
+  overflow: auto;
 }
 @supports (backdrop-filter: blur(1px)) {
   .dock {
     backdrop-filter: blur(10px);
   }
 }
-.idle .dock,
-.idle .fx {
-  opacity: 0;
-}
-.idle .dock {
-  pointer-events: none;
-}
 .idle {
   cursor: none;
-}
-.idle .dock:focus-within {
-  opacity: 1;
 }
 label {
   display: grid;
@@ -228,6 +224,23 @@ button.go:hover {
   align-items: center;
   width: 100%;
 }
+label.check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  height: 36px;
+  margin-right: 6px;
+  font-size: 14px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.check input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--hot);
+}
 .btns details {
   margin-left: auto;
   font-size: 12px;
@@ -264,7 +277,7 @@ button.go:hover {
   .place {
     left: 16px;
   }
-  .full {
+  .top {
     right: 16px;
     top: 14px;
   }
@@ -284,10 +297,8 @@ button.go:hover {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .dock,
   .place,
-  .full,
-  .fx {
+  .top button {
     transition: none;
   }
 }

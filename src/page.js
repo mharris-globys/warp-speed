@@ -39,6 +39,13 @@
     $('pd').textContent = w.desc[0].toUpperCase() + w.desc.slice(1);
     $('place').classList.add('on');
   };
+  /* the warp's name, upper left. The same corner carries the messages of the page, which no switch hides */
+  let warping = null;
+  const say = () => {
+    const w = $('tw').checked && warping;
+    $('fn').textContent = w ? w[0] : '';
+    $('fa').textContent = w ? w[1] : '';
+  };
   const test = /[#]test$/.test(location.hash);
   const sorry = (text) => {
     $('dock').hidden = true;
@@ -62,20 +69,22 @@
     },
     onPhase(p, s) {
       if (p === 'warp' || p === 'enter') {
-        $('fn').textContent =
+        warping = [
           s.warp.name +
-          ({ twist: ', twisting', build: ', building speed', both: ', twisting, building speed' }[
-            s.flight
-          ] || '');
-        $('fa').textContent = 'after ' + s.warp.after;
+            ({ twist: ', twisting', build: ', building speed', both: ', twisting, building speed' }[
+              s.flight
+            ] || ''),
+          'after ' + s.warp.after,
+        ];
+        say();
       }
       if (p === 'enter' || p === 'warp' || p === 'fadeOut') $('place').classList.remove('on');
       /* named on arrival: once the way out has mostly cleared, not over the streaks */
       if (p === 'loc' || p === 'fadeIn') {
         label(s.world);
         if (p === 'loc') {
-          $('fn').textContent = '';
-          $('fa').textContent = '';
+          warping = null;
+          say();
         }
       }
     },
@@ -141,9 +150,18 @@
   const wake = () => {
     document.body.classList.remove('idle');
     clearTimeout(idle);
-    idle = setTimeout(() => document.body.classList.add('idle'), 4500);
+    idle = setTimeout(() => {
+      if ($('dock').hidden) document.body.classList.add('idle');
+    }, 4500);
   };
-  /* A finger on the picture brings the bar back only when it lands on nothing that answers */
+  /* The controls open from their button, or C, and from nothing else */
+  const panel = (v) => {
+    $('dock').hidden = !v;
+    $('gear').setAttribute('aria-expanded', v);
+    wake();
+  };
+  $('gear').onclick = () => panel($('dock').hidden);
+  /* A finger on the picture brings the buttons back only when it lands on nothing that answers */
   for (const e of ['pointermove', 'pointerdown', 'keydown'])
     addEventListener(e, (v) => {
       if (v.target !== $('c') || !v.pointerType || v.pointerType === 'mouse') wake();
@@ -153,11 +171,18 @@
   });
   wake();
   addEventListener('keydown', (e) => {
-    if (e.target.closest && e.target.closest('select,button')) return;
+    if (e.key === 'Escape' && !$('dock').hidden) {
+      const inside = $('dock').contains(document.activeElement);
+      panel(false);
+      if (inside) $('gear').focus();
+      return;
+    }
+    if (e.target.closest && e.target.closest('select,button,input')) return;
     if (e.code === 'Space') {
       e.preventDefault();
       E.engage();
     } else if (e.key === 't') tog('th', 'hud');
+    else if (e.key === 'c' && !e.ctrlKey && !e.metaKey) panel($('dock').hidden);
     else if (e.key === 'f' && !e.ctrlKey && !e.metaKey) full();
   });
   setInterval(() => {
@@ -185,17 +210,28 @@
   }, 400);
   /* the choices are kept in this browser only. A stored value that no longer exists is ignored */
   const ids = ['warp', 'enter', 'exit', 'kind', 'hold', 'qual', 'flight'],
+    checks = ['tw', 'tl'],
     KEY = 'warp-speed';
+  const titles = () => {
+    if (warping) say();
+    $('place').hidden = !$('tl').checked;
+  };
+  for (const k of checks) $(k).addEventListener('change', titles);
   try {
     const v = JSON.parse(localStorage.getItem(KEY) || '{}');
     for (const k of ids) if ([...$(k).options].some((o) => o.value === v[k])) $(k).value = v[k];
+    for (const k of checks) if (typeof v[k] === 'boolean') $(k).checked = v[k];
   } catch {}
-  for (const k of ids)
+  titles();
+  for (const k of [...ids, ...checks])
     $(k).addEventListener('change', () => {
       try {
         localStorage.setItem(
           KEY,
-          JSON.stringify(Object.fromEntries(ids.map((k) => [k, $(k).value]))),
+          JSON.stringify({
+            ...Object.fromEntries(ids.map((k) => [k, $(k).value])),
+            ...Object.fromEntries(checks.map((k) => [k, $(k).checked])),
+          }),
         );
       } catch {}
     });

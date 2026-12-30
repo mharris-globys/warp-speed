@@ -23,21 +23,37 @@
       <p id="pd"></p>
     </div>
     <div class="hud" id="hud" hidden></div>
-    <button
-      type="button"
-      class="full"
-      id="fs"
-      aria-pressed="false"
-      aria-label="Full screen"
-      title="Full screen (F)"
-      hidden
-    >
-      <svg viewBox="0 0 16 16" aria-hidden="true">
-        <path class="in" d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" />
-        <path class="out" d="M6 2v4H2M14 6h-4V2M10 14v-4h4M2 10h4v4" />
-      </svg>
-    </button>
-    <form class="dock" id="dock" aria-label="Flight controls">
+    <div class="top">
+      <button
+        type="button"
+        id="gear"
+        aria-label="Flight controls"
+        title="Flight controls (C)"
+        aria-expanded="false"
+        aria-controls="dock"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 7h9M19 7h1M4 17h1M11 17h9" />
+          <circle cx="16" cy="7" r="2.6" />
+          <circle cx="8" cy="17" r="2.6" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="full"
+        id="fs"
+        aria-pressed="false"
+        aria-label="Full screen"
+        title="Full screen (F)"
+        hidden
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path class="in" d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" />
+          <path class="out" d="M6 2v4H2M14 6h-4V2M10 14v-4h4M2 10h4v4" />
+        </svg>
+      </button>
+    </div>
+    <form class="dock" id="dock" aria-label="Flight controls" hidden>
       <label>Warp<select id="warp"></select></label><label>Way in<select id="enter"></select></label
       ><label>Way out<select id="exit"></select></label
       ><label
@@ -67,7 +83,9 @@
         </select></label
       >
       <div class="btns">
-        <button type="button" id="th" aria-pressed="false">Timings</button
+        <label class="check"><input type="checkbox" id="tw" checked />Warp titles</label
+        ><label class="check"><input type="checkbox" id="tl" checked />Location titles</label
+        ><button type="button" id="th" aria-pressed="false">Timings</button
         ><button type="button" id="tm" aria-pressed="false">Reduced motion</button
         ><button type="submit" class="go" id="go">Engage</button>
         <details id="cr"><summary>Credits</summary></details>
