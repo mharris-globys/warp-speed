@@ -20,6 +20,8 @@
     PACE = 0.45,
     VTOP = 420,
     CRUISE = 5,
+    PIL = 9, // a glowing pillar every so many cells of 0.8 along each wall: 8 or fewer flicker at CRUISE
+    PSH = 4, // and those on the right so many cells further on than those on the left
     SL = 9,
     NB = 40,
     NL = 2;
@@ -102,9 +104,9 @@ void main(){vec2 uv=gl_FragCoord.xy/uRes*2.-1.;vec3 d=normalize(uBasis*vec3(uv*u
   float ter=exp(-pow((ax-9.)/max(.05,foot),2.))*min(1.,.05/foot);em+=BLUE*ter*.7*step(.3,hs(vec2(floor(s/11.),7.)));
   float tr=smoothstep(1.+foot,1.-foot,ax)*min(1.,1./foot);tone*=1.-.93*tr;sh*=1.-tr;em*=1.-tr;
   vec2 wi;float a=win(vec2(s,x),vec2(.31,.34),vec2(.035,.012),vec2(foot),wi);em+=tr*(lampCol(hs(wi))*a*step(.6,hs(wi+7.))*2.2+vec3(.25,.75,1.)*exp(-pow((ax-.11)/max(.015,foot),2.))*min(1.,.015/foot)*1.6);
-  if(uBurn>0.){float far=length(vec2(x,s-uEnd));em+=FIRE*(exp(-far*far/(40.+foot*foot*4.))*3.+tr*smoothstep(60.+uBurn*300.,10.,far)*1.5)*min(1.,uBurn*3.);}
   /* close by, the lamps on the ground go past in clusters: hold back the brightest so they do not flicker */
   em*=mix(1.,.7/(.7+max(em.r,max(em.g,em.b))),smoothstep(160.,60.,h));
+  if(uBurn>0.){float far=length(vec2(x,s-uEnd));em+=FIRE*(exp(-far*far/(40.+foot*foot*4.))*3.+tr*smoothstep(60.+uBurn*300.,10.,far)*1.5)*min(1.,uBurn*3.);}
   vec3 al=mix(vec3(1.05,1.,.93),vec3(.94,1.,1.08),d3*.6+d1*.4)*tone;vec3 amb=uAmbC*2.2+vec3(.010,.016,.028)*1.5,add=vec3(0.);
   if(uFar>0.){em=mix(em,em0*(1.-F),F);vec3 p=uSt*n,dl=uSt*d,ea,el,ee,en;float dish=hull(p,dl,ndv,t*uPx/R,1.-F,ea,el,ee,en),k=max(F,dish);
     float enl=max(dot(en,uSt*uL),0.);nl=mix(nl,enl,k);sh=mix(sh,1.,k);al=mix(al,ea,k);amb=mix(amb,uAmbC*(2.+1.2*en.y),k);em*=1.-dish;
@@ -145,7 +147,7 @@ void main(){int i=${COUNT - 1}-gl_InstanceID,f=gl_VertexID/6,k=gl_VertexID%6;vec
   else if((i-=${N.slab})<${N.pipe}){vK=2;float sd=float(i%2)*2.-1.;int j=i/2;c=vec3(sd*(j==0?.975:j==5?.90:j==3?.975:.972),j==0?-.035:j==1?-.40:j==2?-.445:j==3?-.93:j==4?-1.30:-1.655,-44.);
     h=vec3(j==0?.035:j==5?.10:j==3?.032:j==2?.011:.019,j==0?.030:j==5?.045:j==3?.012:j==2?.011:.019,46.);s=uD-c.z;vH=vec4(.55,.5,float(j)/6.,.5);}
   else if((i-=${N.pipe})<${N.wall}){vK=3;far=86.;int z=i/14;float cs=.80;int ci=int(floor(uD/cs))-1+z;int j=i%14;float sd=float(j%2)*2.-1.;int r=j/2;vH=r4(ci,j,3);vec4 g=r4(ci,j,4);s=(float(ci)+vH.x)*cs;
-    if(r==0){s=(float(ci)+.5)*cs;int m=((ci%6)+6)%6;if(m==0){h=vec3(.09,.855,.10);c=vec3(sd*.95,-.86,0.);vK=4;if(ax==0){E=vec4(barCol(floor((s+2.)/4.8),sd)*4.5,.5);L.w=.012;}else if(fr&&vH.y>.5){E=vec4(AMBER*1.6,0.);L.w=.008;}}else if(m==3){h=vec3(.045,.40,.035);c=vec3(sd*.97,-1.29,0.);ty=.6;}}
+    if(r==0){s=(float(ci)+.5)*cs;int po=ci-(sd>0.?${PSH}:0),m=((ci%6)+6)%6;if(((po%${PIL})+${PIL})%${PIL}==0&&s<uEnd-9.){h=vec3(.09,.855,.10);c=vec3(sd*.95,-.86,0.);vK=4;if(ax==0){E=vec4(barCol(floor(float(po)/${PIL}.+.5),sd)*4.5,.5);L.w=.012;}else if(fr&&vH.y>.5){E=vec4(AMBER*1.6,0.);L.w=.008;}}else if(m==3){h=vec3(.045,.40,.035);c=vec3(sd*.97,-1.29,0.);ty=.6;}}
     else{if(vH.y<.28)h=vec3(.012+.02*g.x,.010+.016*g.y,.22+.50*g.z);else if(vH.y<.46)h=vec3(.02+.05*g.x,.10+.22*g.y,.012+.02*g.z);else if(vH.y<.86)h=vec3(.015+.075*g.x*g.x,.025+.13*g.y*g.y,.07+.30*g.z*g.z);else h=vec3(.008,.07+.13*g.y,.15+.30*g.z);
       c=vec3(sd*(1.-h.x*.8),min(-1.62+(float(r-1)+.15+.7*g.w)*.27,-.03-h.y),0.);}c.z=uD-s;}
   else if((i-=${N.wall})<${N.floor}){vK=5;far=78.;int z=i/11;float cs=.90;int ci=int(floor(uD/cs))-1+z;int j=i%11;vH=r4(ci,j,5);vec4 g=r4(ci,j,6);s=(float(ci)+vH.x)*cs;float sd=j%2==0?-1.:1.;float x=.20+.76*g.w;
@@ -172,7 +174,7 @@ void main(){int i=${COUNT - 1}-gl_InstanceID,f=gl_VertexID/6,k=gl_VertexID%6;vec
   else if((i-=${N.tur})<${N.ship}){vK=9;far=200.;vec4 b=uShip[i/10];int j=i%10;M=rz(b.w);vec3 p=vec3(0.);
     /* a wingman: a dart on a delta wing, two engines, two fins */
     if(j==0){h=vec3(.020,.014,.12);tz=.3;}else if(j==1){h=vec3(.13,.004,.07);p=vec3(0.,-.003,.05);tz=.10;}else if(j==2){h=vec3(.010,.010,.035);p=vec3(0.,.020,-.02);tz=.5;}
-    else if(j<5){h=vec3(.016,.016,.06);p=vec3(j==3?-.05:.05,.006,.10);if(fr)E=vec4(.7,1.5,3.4,0.);}else if(j<7){h=vec3(.003,.028,.03);p=vec3(j==5?-.05:.05,.036,.12);ty=.5;}else if(j<9){h=vec3(.006,.006,.05);p=vec3(j==7?-.125:.125,0.,.08);}else{h=vec3(.03,.003,.02);p=vec3(0.,.012,.13);E=vec4(.12,.3,.6,0.);}
+    else if(j<5){h=vec3(.016,.016,.06);p=vec3(j==3?-.05:.05,.006,.10);if(fr)E=vec4(.7,1.5,3.4,0.)*mix(.3,1.,smoothstep(-.6,-2.,b.z));}else if(j<7){h=vec3(.003,.028,.03);p=vec3(j==5?-.05:.05,.036,.12);ty=.5;}else if(j<9){h=vec3(.006,.006,.05);p=vec3(j==7?-.125:.125,0.,.08);}else{h=vec3(.03,.003,.02);p=vec3(0.,.012,.13);E=vec4(.12,.3,.6,0.);}
     c=b.xyz+M*p;if(b.z>2.)h*=0.;s=uD-c.z;vH=vec4(.6,.5,.5,float(j));}
   else{i-=${N.ship};vK=10;far=88.;int j=i;float z0=uD-uEnd;s=uEnd;vH=vec4(.45,.3,.5,float(j));if(z0>-96.){float bn=min(1.,uBurn*2.);
     /* the end of the trench: a wall across it with a port in its face */
@@ -200,10 +202,10 @@ uniform float uHit;uniform vec4 uFl[${NL}];uniform vec3 uFc[${NL}];in vec3 vP,vN
 void main(){vec3 n=normalize(vN),V=vP-vec3(uCam.xy,0.);float t=length(V),y=vY;vec3 em=vec3(0.),tint=vec3(1.);
   bool sx=abs(n.x)>.5,sy=abs(n.y)>.5,str=vK<8||vK>=70||vK==10;vec2 u=sx?vec2(vS,y):sy?vec2(vS,vP.x):vec2(vP.x,y);vec2 fw=max(fwidth(u),1e-5);vec2 bl=fw;if(sx||sy)bl.x+=uBlur;
   /* What stands close goes by several times a second, and where the sun is on it that would flicker. So with nearness and speed the
-     differences even out, as they run together for the eye: rush for panels, blocks, seams and the edge of the shadow, dim for lamps.
-     Windows stay */
-  float fast=float(str&&vK!=10)*min(1.,uBlur*125.),rush=fast*smoothstep(6.5,3.,t),dim=1.-.96*fast*smoothstep(6.,2.4,t);
-  float al=mix(vK==1?.21:.15+.13*vH.x,.20,rush),seed=vH.y*50.+float(vK);if(vH.z>.92&&vK>2)tint=vec3(1.10,.98,.84);
+     differences even out, as they run together for the eye: rush for the sun and the edge of the shadow, pan for panels, blocks and
+     seams, which keep some of their relief until the climb out. Lamps keep their glow: they pass seldom enough (PIL) */
+  float fast=float(str&&vK!=10)*min(1.,uBlur*125.),rush=fast*smoothstep(6.5,3.,t),pan=rush*mix(.6,1.,smoothstep(uEnd-22.,uEnd-15.,vS));
+  float al=mix(vK==1?.21:.15+.13*vH.x,.20,pan),seed=vH.y*50.+float(vK);if(vH.z>.92&&vK>2)tint=vec3(1.10,.98,.84);
   /* painted metal: big panels of several kinds (louvres, recesses, ribbing, a stripe of colour), then the plates themselves */
   {vec2 c=vec2(.92,.31),p=u/c;p.x+=fract(floor(p.y)*.381+seed);vec2 id=floor(p),f=fract(p);float g2=hs(id+seed+41.);
     if(g2>.42){vec2 sp=g2>.84?vec2(3.,1.):g2>.62?vec2(1.,2.):vec2(2.,1.);id+=floor(f*sp)*.37+.11;f=fract(f*sp);c/=sp;}
@@ -213,9 +215,9 @@ void main(){vec3 n=normalize(vN),V=vP-vec3(uCam.xy,0.);float t=length(V),y=vY;ve
     else if(ty<.28)m=mix(1.,.60,in_)*(1.-.4*in_*smoothstep(.07,.02,(1.-f.y)*c.y));
     else if(ty<.35)m=mix(1.,mix(.86,.66+.44*abs(fract(u.x/.045)-.5)*2.,smoothstep(.02,.006,bl.x)),in_);
     else if(ty<.41)tint=mix(tint,g>.5?vec3(1.34,.82,.40):vec3(1.30,.50,.38),step(abs(f.y-.74),.07)*w*in_);
-    al*=mix(1.,(.80+.40*mix(g,.5,rush))*mix(m,.87,rush)*(1.-(.6-.4*rush)*l),w)*(1.+.30*w*smoothstep(.016,.006,e.y)*step(f.y,.5)*(1.-l));tint=mix(tint,vec3(1.),rush);}
+    al*=mix(1.,(.80+.40*mix(g,.5,pan))*mix(m,.87,pan)*(1.-(.6-.4*pan)*l),w)*(1.+.30*w*smoothstep(.016,.006,e.y)*step(f.y,.5)*(1.-l));tint=mix(tint,vec3(1.),pan);}
   {vec2 c=vec2(.28,.085),p=u/c;p.x+=fract(floor(p.y)*.618+seed);vec2 id=floor(p),f=fract(p);float w=smoothstep(1.2,4.5,.085/max(bl.x*.5,fw.y)),g=fract(id.x*.37+id.y*.71+seed);
-    vec2 e=min(f,1.-f)*c/vec2(bl.x,fw.y);float l=1.-clamp(min(e.x,e.y)*.8,0.,1.);al*=mix(1.,(.88+.24*g)*(1.-.26*l),w*(1.-.6*rush));}
+    vec2 e=min(f,1.-f)*c/vec2(bl.x,fw.y);float l=1.-clamp(min(e.x,e.y)*.8,0.,1.);al*=mix(1.,(.88+.24*g)*(1.-.26*l),w*(1.-.6*pan));}
     /* worn edges on whatever stands proud */
   if(vK>2){vec2 e=vZ-abs(vF);float k=1.-smoothstep(0.,.006+fw.y,min(e.x,e.y));al*=1.+.8*k*smoothstep(.05,.01,fw.y);}
   vec2 id;bool wall=!sy&&vK!=2&&str,flr=vK==1&&sy&&y<-1.,ob=vK>=70&&n.z>.5;
@@ -232,19 +234,19 @@ void main(){vec3 n=normalize(vN),V=vP-vec3(uCam.xy,0.);float t=length(V),y=vY;ve
   if(vK==1&&sx){vec2 bc=vec2(11.5,.85),bp=u/bc,bi=floor(bp),bf=(fract(bp)-.5)*bc;float bh=fract(sin(bi.x*12.9898+bi.y*78.233+(vP.x<0.?3.:9.))*43758.5453);vec2 bd=vec2(.5+.6*fract(bh*7.3),.075)-abs(bf-vec2(0.,.1));float in_=smoothstep(0.,.012+fw.y,min(bd.x,bd.y))*step(.6,bh);
     float mu=smoothstep(.10,.10+bl.x/.07,abs(fract(u.x/.07)-.5));em=mix(em,(bh>.8?vec3(.16,.50,.62):vec3(.62,.36,.14))*(.10+.55*smoothstep(.05,-.075,bf.y-.1))*(.35+.65*mu)+WHITE*.9*smoothstep(.006+fw.y,.006-fw.y,abs(bf.y-.035))*mu,in_);al*=1.-.8*in_;}
   /* whatever this face gives off by itself: all of it, or a line along it */
-  {float q=max(fw.x,fw.y);em+=dim*vE.rgb*smoothstep(vG.w+q,vG.w-q,abs(dot(vF,vG.xy)-vG.z))*min(1.,vG.w/q+.3)*(1.+uPulse*vE.a);}
+  {float q=max(fw.x,fw.y);em+=vE.rgb*smoothstep(vG.w+q,vG.w-q,abs(dot(vF,vG.xy)-vG.z))*min(1.,vG.w/q+.3)*(1.+uPulse*vE.a);}
   float ax_=abs(vP.x),end=uEnd-vS;
   if(flr){float r=exp(-pow((ax_-.115)/max(.0045,fw.y),2.))*min(1.,.0045/fw.y*1.6);em+=vec3(.20,.72,1.)*r*3.4*(1.+.5*uPulse)*(1.-.6*fast*smoothstep(3.5,1.2,t));al*=1.-.3*smoothstep(.03,.0,abs(ax_-.115)-.03);}
   if(vK==9)al=.36;
   /* down the port: lit from its far end, rings along it */
   if(vK==10&&vH.w<3.5&&abs(n.z)<.5&&max(ax_,abs(y+.86))<.175){float dp=max(-end,0.);em+=mix(vec3(.10,.42,.50),FIRE*2.5,min(1.,uBurn*2.))*exp(-dp*2.2)*(.6+.4*step(.5,fract(dp*4.)));}
   /* the sun comes in over the right-hand rim and stops partway down the left wall; what that wall catches, it throws across */
-  float lit=1.;if(y<0.&&abs(vP.x)<=1.02){float r=vK<8&&vP.x<0.?rush:0.,up=y+(1.-mix(vP.x,-1.,r))*uL.y/max(uL.x,.05),e=.012+fw.y+.25*r;lit=smoothstep(-e,e,up);}
+  float lit=1.;if(y<0.&&abs(vP.x)<=1.02){float r=vK<8&&vP.x<0.?0.8*rush:0.,up=y+(1.-mix(vP.x,-1.,r))*uL.y/max(uL.x,.05),e=.012+fw.y+.25*r;lit=smoothstep(-e,e,up);}
   float nl=mix(max(dot(n,uL),0.),mix(.70,.45,smoothstep(-.05,.05,y)),rush),ao=y<0.?mix(.32,1.,smoothstep(-1.75,.05,y)):.55+.45*smoothstep(0.,.16,y);if(vK>2&&str&&!sy&&y>0.)ao=.5+.5*smoothstep(0.,.12,y);
   vec3 base=vec3(.97,1.,1.06)*al*tint;vec3 c=base*(uSun*1.75*nl*lit*(1.-.35*rush)+(uAmbC*2.2+vec3(.020,.032,.058))*(.75+.5*n.y)*ao+vec3(.03,.10,.16)*.35*max(-y-.9,0.)*(1.-abs(n.y)));
   if(y<0.){c+=base*uSun*.20*clamp(uL.x*2.,0.,1.)*(max(-n.x,0.)+.35*max(n.y,0.))*smoothstep(-1.7,-.35,y);
     /* the wall beside each pilaster stands in its glow, and the floor in the glow of the rails */
-    if(str){float pm=floor((vS+2.)/4.8),pd=vS-(pm*4.8+.4),rd=(ax_-.115)*7.;c+=base*(dim*barCol(pm,sign(vP.x))*smoothstep(.55,1.,ax_)*.55/(1.+pd*pd*9.)+vec3(.20,.72,1.)*.5*max(n.y,0.)*step(y,-1.5)/(1.+rd*rd*3.));}}
+    if(str){float pc=vS/.8-.5-(vP.x>0.?${PSH}.:0.),pm=floor(pc/${PIL}.+.5),pd=(pc-pm*${PIL}.)*.8,rd=(ax_-.115)*7.;c+=base*(step(vS-pd,uEnd-9.)*barCol(pm,sign(vP.x))*smoothstep(.55,1.,ax_)*.55/(1.+pd*pd*9.)+vec3(.20,.72,1.)*.5*max(n.y,0.)*step(y,-1.5)/(1.+rd*rd*3.));}}
   /* a gun firing, a bolt striking: each lights what is round it for a moment */
   {vec3 l0=uFl[0].xyz-vP,l1=uFl[1].xyz-vP;float d0=dot(l0,l0),d1=dot(l1,l1);c+=base*(uFc[0]*uFl[0].w*(max(dot(n,l0),0.)*inversesqrt(d0+1e-4)*.8+.2)/(1.+d0*5.)+uFc[1]*uFl[1].w*(max(dot(n,l1),0.)*inversesqrt(d1+1e-4)*.8+.2)/(1.+d1*5.));}
   /* what is burning up ahead lights the walls */
@@ -263,7 +265,7 @@ void main(){vec4 a=uA[gl_InstanceID],b=uB[gl_InstanceID];vU=vec2(0.);vC=vec4(0.)
   float nz=-.03;if(A.z>nz&&B.z>nz)return;if(A.z>nz)A=mix(A,B,(A.z-nz)/(A.z-B.z));if(B.z>nz)B=mix(B,A,(B.z-nz)/(B.z-A.z));vec2 S=.5*uRes,p=A.xy/-A.z/uTan*S,q=B.xy/-B.z/uTan*S,m=q-p;float l=length(m);m=l>.01?m/l:vec2(1.,0.);
   vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1);float z=mix(A.z,B.z,c.x),w=a.w/-z/uTan.y*S.y,s=clamp(w,1.,uRes.y*.16)*3.5;vec2 P=mix(p,q,c.x)+m*(c.x*2.-1.)*s+vec2(-m.y,m.x)*(c.y*2.-1.)*s;gl_Position=vec4(P/S,0.,1.);
   float zn=.015,zf=140.;gl_Position.z=((-z*(zf+zn)-2.*zf*zn)/(zf-zn))/-z;
-  vU=vec2(mix(-3.5,l/s*3.5+3.5,c.x),(c.y*2.-1.)*3.5);int k=int(b.w+.5);float g=fract(b.w+.5)*2.;vec3 K=k==0?vec3(.10,1.,.24):k==1?vec3(1.,.30,.16):k==2?vec3(.25,.60,1.):k==3?vec3(1.,.72,.45):vec3(1.,.50,.14);vC=vec4(K*min(1.,w)*(g>0.?g:1.)*(k<2?min(1.,uRes.y*.03/s):1.),l/s*3.5);}
+  vU=vec2(mix(-3.5,l/s*3.5+3.5,c.x),(c.y*2.-1.)*3.5);int k=int(b.w+.5);float g=fract(b.w+.5)*2.;vec3 K=k==0?vec3(.10,1.,.24):k==1?vec3(1.,.30,.16):k==2?vec3(.25,.60,1.):k==3?vec3(1.,.72,.45):vec3(1.,.50,.14);vC=vec4(K*min(1.,w)*(g>0.?g:1.)*(k<3?min(1.,uRes.y*.012/(w*3.5)):1.),l/s*3.5);}
 `,
     fs:
       S.HEAD +
@@ -556,13 +558,14 @@ void main(){vec4 a=uA[gl_InstanceID],b=uB[gl_InstanceID];vU=vec2(0.);vC=vec4(0.)
       q.up = pl * pl * 2.6;
       q.side = (F[0] < 0 ? -1 : 1) * pl * pl * 0.5;
     });
-    /* the guns on the rim fire about once a second: a bolt lights a place as it passes and again as it strikes, and the pillars add theirs */
+    /* the guns on the rim fire about once a second, and not while the wingmen come in: a bolt lights a place as it passes and
+       again as it strikes, and the pillars and engines add theirs */
     let shot = false;
     r.gun -= dt;
     r.slots.forEach((s) => {
       s.fl *= Math.exp(-dt / 0.12);
     });
-    if (r.y < 3 && r.stage !== 'end' && r.gun <= 0) {
+    if (r.y < 3 && r.stage !== 'end' && r.gun <= 0 && !(r.in2 < 2.2)) {
       const c = r.slots.filter((s) => s.s + 5 - r.D > 9 && s.s + 5 - r.D < 40);
       r.gun = 0.8 + 0.3 * rnd(r);
       shot = true;
