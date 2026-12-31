@@ -175,14 +175,18 @@
     P.blit = prog('blit', F, S.FS_BLIT);
     P.flare = prog('flare', S.VS_FLARE, S.FS_FLARE);
 
+    /* the trench run's own programs, see trench.js */
+    const RUN = ['surface', 'trench', 'bolts'];
     /* set pieces compile the first time a destination needs one; the warp holds until it is ready */
     const propP = {},
       propProg = (id) =>
         propP[id] ||
         (propP[id] = prog('prop:' + id, WARP_OBJECTS[id].vs || S.VS_BODY, WARP_OBJECTS[id].fs)),
-      /* the programs a place needs: the battle station's weapon and its end are programs of their own */
+      /* the programs a place needs: the battle station's weapon, its end and its trench are programs of their own */
       parts = (w) =>
-        w.props.flatMap((p) => (p.id === 'battle' ? [p.id, 'laser', 'blast', 'sparks'] : [p.id])),
+        w.props.flatMap((p) =>
+          p.id === 'battle' ? [p.id, 'laser', 'blast', 'sparks', ...RUN] : [p.id],
+        ),
       whirl = (p) => p.id === 'wormhole' && p.par[0] > 0.5;
     /* What a tap sets off. Times are seconds at this place, kept in world.fx.
        The weapon: the dish lights, eight beams leave its edge and meet, the light builds there, then the main beam goes out,
@@ -961,10 +965,15 @@
     };
     function drawLocation(w, t, travel, stretch, sway, fo) {
       const hump = clamp(Math.abs(stretch[0]), 0, 1);
+      /* on a trench run, and after it, the run says where we are */
+      const at =
+        w.run && !cfg.reduce
+          ? WARPRUN.pose(w)
+          : { p: [0, 0, -t * 0.012], yaw: 0, pitch: 0, roll: 0 };
       view(
-        0.022 * Math.sin(t * 0.11) * sway,
-        0.013 * Math.sin(t * 0.083 + 1) * sway,
-        0.012 * Math.sin(t * 0.06) * sway,
+        0.022 * Math.sin(t * 0.11) * sway + at.yaw,
+        0.013 * Math.sin(t * 0.083 + 1) * sway + at.pitch,
+        0.012 * Math.sin(t * 0.06) * sway + at.roll,
         1 + (stretch[0] < 0 ? 0.18 : -0.12) * hump,
       ); /* the lens narrows on the way in and relaxes on the way out: outward both times */
       const fx = fo ? (fo[0] / (W / H)) * tan[0] : 0,
@@ -992,9 +1001,9 @@
           ? 0
           : travel;
       const cam = [
-        0.05 * Math.sin(t * 0.09) * sway + fx * far,
-        0.03 * Math.sin(t * 0.07) * sway + fy * far,
-        -travel - t * 0.012,
+        0.05 * Math.sin(t * 0.09) * sway + fx * far + at.p[0],
+        0.03 * Math.sin(t * 0.07) * sway + fy * far + at.p[1],
+        -travel + at.p[2],
       ];
       eye = cam;
       const fxT = cfg.reduce ? 1e9 : t,
@@ -1594,6 +1603,51 @@
       full();
     }
 
+    /* what trench.js draws with */
+    const kit = (s) => ({
+      gl,
+      use,
+      full,
+      empty,
+      msaa,
+      noise,
+      copy: P.blit,
+      prog: propProg,
+      T: () => T,
+      size: () => [W, H],
+      rot: (p) => turn(p.n, p.phase + s.lt * p.spin).rot,
+      place: () => drawLocation(s.world, s.lt, s.travel, [0, 0], s.sway),
+      key: (w) => nrm(add(w.suns[0].dir, [0, 0.12, w.suns[0].dir[2] < -0.3 ? w.key : 0.15])),
+      lens(wide) {
+        view(0, 0, 0, wide);
+        return tan;
+      },
+      sky(b, tn) {
+        const V = {
+          uAxis: [-b[6], -b[7], -b[8]],
+          uBasis: b,
+          uTan: tn,
+          uRes: [W, H],
+          uT: s.lt,
+          uNoise: noise,
+          uStretch: [0, 0],
+        };
+        use(P.skyDraw, {
+          ...V,
+          uFl: dark,
+          uFlC: [0, 0, 0],
+          uSky: skyCube.t,
+          uSkyGain: s.world.sky.gain,
+        });
+        full();
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE);
+        use(P.star, { ...V, uStarGain: s.world.stars * 1.25 });
+        gl.bindVertexArray(starVao);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, s.world.starCount);
+      },
+    });
+
     /* ---- one frame from explicit state: the director and the tests both go through here ---- */
     function draw(s) {
       size();
@@ -1603,7 +1657,8 @@
         return;
       }
       if (s.phase === 'loc') {
-        drawLocation(s.world, s.lt, s.travel, [0, 0], s.sway);
+        if (!s.world.run || cfg.reduce || !WARPRUN.scene(kit(s), s))
+          drawLocation(s.world, s.lt, s.travel, [0, 0], s.sway);
         finish(T.scene, s.lt, s.fade);
         return;
       }
@@ -1774,7 +1829,9 @@
     const busy = () => !cfg.reduce && st.since < st.world.fx.until;
     function engage() {
       if (st.phase === 'loc') {
-        if (busy() && st.world.fx.over < 0) st.leave = true;
+        /* a trench run is too long to wait for, and there is no way to jump from inside a trench: dip to black, then warp */
+        if (st.world.run && st.world.fx.over < 0) go('fadeOut');
+        else if (busy() && st.world.fx.over < 0) st.leave = true;
         else if (cfg.reduce) go('fadeOut');
         else {
           plan();
@@ -1791,7 +1848,7 @@
       }
     }
     /* A tap on the picture, in page coordinates. Three things answer: the battle station fires, once in each place, and blows up
-       if tapped again while it charges; the ringed
+       if tapped again while it charges, and a tap on the groove round its middle starts the trench run; the ringed
        station opens the wormhole beyond it; an open wormhole shuts. True when the tap landed on one of them, also when it has
        nothing more to give, so the page can tell it from a tap on the sky. */
     function tap(px, py) {
@@ -1806,6 +1863,8 @@
         t = st.since,
         fx = w.fx,
         still = t >= fx.at + (fx.open ? OPENS : SHUTS);
+      /* on a run nothing answers, so the page brings its bar up */
+      if (w.run && fx.over < 0) return w.run.a < TWICE;
       let best = null,
         at = 1e9;
       for (const o of [...w.bodies, ...w.props]) {
@@ -1825,7 +1884,23 @@
       if (!best) return false;
       const wait = (s) => (fx.until = Math.max(fx.until, t + s + 1));
       if (best.id === 'battle') {
-        if (fx.fire < 0) {
+        const on = sub(
+            add(
+              eye,
+              d.map((x) => x * at),
+            ),
+            best.pos,
+          ),
+          groove =
+            Math.abs(dot(on, best.n)) <
+            Math.max(best.r * 0.12, len(sub(best.pos, eye)) * slack * 0.5);
+        /* not while the weapon is at work, nor in the last of the arrival */
+        const idle = fx.over < 0 && t - fx.fire > FIRED && t > 4;
+        if (groove && idle && RUN.every((id) => ready(propProg(id)))) {
+          const from = { p: [0, 0, -t * 0.012], yaw: 0, pitch: 0, roll: 0 };
+          WARPRUN.start(w, best, from, (w.seed % 9973) + 1);
+          wait(3);
+        } else if (fx.fire < 0) {
           fx.fire = t;
           wait(FIRED);
         } else if (fx.over < 0 && t - fx.fire >= TWICE && t - fx.fire < CHARGE) {
@@ -1873,6 +1948,8 @@
       st.t += dt;
       st.since += dt;
       fly(dt);
+      if ((st.phase === 'loc' || st.phase === 'fadeOut') && st.world.run && !cfg.reduce)
+        WARPRUN.step(st.world, dt, st.since);
       const e = TR[st.enter].dur,
         x = TR[st.exit].dur;
       if (st.phase === 'boot') {
@@ -1894,7 +1971,7 @@
       if (st.phase === 'loc' && !st.held && (st.leave || st.t > cfg.hold) && !busy()) engage();
       else if (st.phase === 'enter' && st.t >= e) {
         newWorld();
-        st.cut = false;
+        st.cut = st.dip = false;
         go('warp');
       } else if (
         st.phase === 'warp' &&
@@ -1906,8 +1983,14 @@
         go('exit');
       } else if (st.phase === 'exit' && st.t >= x) go('loc');
       else if (st.phase === 'fadeOut' && st.t >= 0.8) {
+        /* out of a trench run: the warp comes up from black, and hides the building of the next place as ever */
+        const run = st.world.run && !cfg.reduce;
+        if (run) plan();
+        if (dead) return;
         newWorld();
-        go('fadeWait');
+        st.cut = false;
+        st.dip = !!run;
+        go(run ? 'warp' : 'fadeWait');
       } else if (st.phase === 'fadeWait' && bake.i >= bake.total && locReady()) {
         st.since = 20;
         go('fadeIn');
@@ -1949,6 +2032,7 @@
         o.trans = st.enter;
       } else if (ph === 'warp') {
         o.phase = 'warp';
+        if (st.dip) o.fade = clamp(st.t / 0.8, 0, 1);
         o.wt = st.wt;
         o.age = e * 0.5 + st.t;
       } else if (ph === 'exit') {

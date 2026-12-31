@@ -34,6 +34,7 @@ The controls start closed. The buttons at the upper right fade after 4.5 seconds
 | `src/warps.js` | The warp effects. Add one by adding an object to the list |
 | `src/world.js` | The destination generator. Pure data, no GL |
 | `src/objects.js` | Set pieces such as stations, gates and the wormhole, each its own shader |
+| `src/trench.js` | The trench run at the battle station: its flight and its shaders |
 | `src/engine.js` | Renderer, director, resolution control |
 | `src/page.js`, `page.css` | The page around it |
 
@@ -52,7 +53,7 @@ npm run format    # prettier
 node tools/export-esm.mjs <directory>
 ```
 
-This writes the five engine files as ES modules, formatted by the receiving project's prettier, and `source.json` with the commit they came from and a hash of each. Commit changes to `src/` first. Change the engine here and export again; do not edit the exported copies.
+This writes the six engine files as ES modules, formatted by the receiving project's prettier, and `source.json` with the commit they came from and a hash of each. Commit changes to `src/` first. Change the engine here and export again; do not edit the exported copies.
 
 ## License
 

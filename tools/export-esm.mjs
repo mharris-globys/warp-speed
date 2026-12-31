@@ -13,7 +13,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
-export const FILES = ['shaders', 'warps', 'world', 'objects', 'engine'];
+export const FILES = ['shaders', 'warps', 'world', 'objects', 'trench', 'engine'];
 
 /** One classic script as a module: the wrapper goes, window.X = becomes an export, and every
  *  global that another file defines becomes an import. */

@@ -1,0 +1,1030 @@
+/* The trench run: a tap on the groove round a battle station's middle flies us, without a cut, down to its surface, along
+   the trench under fire, puts two torpedoes into the port at its end, climbs away and goes back to where we came in, to
+   watch the station charge its weapon and blow up.
+
+   From afar the engine draws the station. From about a radius up this file does: a globe 1500 units in radius whose plating
+   is worked out at whatever scale a pixel covers, so detail keeps arriving and nothing pops. It starts as the exact picture
+   the engine was drawing (hull() below repeats the one in objects.js: change them together) and the detail grows out of
+   that. Near the surface a few thousand boxes join it, placed by the vertex shader round a trench 2 units wide. No textures,
+   no buffers.
+
+   Scale: the station is 160 km across, so a unit is about 53 metres and the trench 105. Speeds have a top that nothing
+   passes, VTOP out in space and CRUISE near the surface (about 265 metres a second), or it would shrink to a model.
+   y is height over the plating, x across the trench, s along it. */
+(function () {
+  const R = 1500,
+    FLOOR = -1.7,
+    GAP = 10,
+    JIN = 1.2,
+    JOIN = 0.35,
+    PACE = 0.45,
+    VTOP = 420,
+    CRUISE = 5,
+    SL = 9,
+    NB = 40,
+    NL = 2;
+  const S = WARP_SHADERS,
+    O = WARP_OBJECTS;
+  const COM =
+    S.HEAD +
+    `
+uniform mat3 uBasis;uniform vec2 uTan,uRes;uniform vec3 uCam,uL,uSun,uAmbC;uniform float uT,uD,uPx,uPulse,uFog,uBlur,uEnd,uBurn;
+const float R=1500.;const vec3 FOG=vec3(.022,.040,.076),AMBER=vec3(1.,.56,.17),WHITE=vec3(.86,.93,1.),BLUE=vec3(.22,.58,1.),FIRE=vec3(2.4,.80,.16);
+float hs(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hs(i),hs(i+vec2(1.,0.)),f.x),mix(hs(i+vec2(0.,1.)),hs(i+vec2(1.,1.)),f.x),f.y);}
+/* a small rectangle in every cell, kept as bright on average as it shrinks under a pixel; fw is how much of the surface a pixel covers */
+float win(vec2 u,vec2 cell,vec2 half_,vec2 fw,out vec2 id){vec2 p=u/cell;id=floor(p);vec2 f=abs(fract(p)-.5)*cell,w=max(fw*.6,1e-5);vec2 a=clamp((half_+w-f)/(2.*w),0.,1.)*min(half_/w,1.);
+  a=mix(a,2.*half_/cell,clamp(w/cell*2.-.6,0.,1.));return a.x*a.y;}
+vec3 lampCol(float h){return h<.50?AMBER:h<.84?WHITE:BLUE;}
+vec3 barCol(float m,float side){return fract(sin(m*12.9898+side*4.1)*43758.5453)<.6?BLUE*1.1+.15:AMBER;}
+`;
+
+  /* the globe */
+  O.surface = {
+    vs: S.VS_FULL,
+    fs:
+      COM +
+      `
+uniform float uStar,uFar,uGrow;uniform mat3 uSt;uniform highp sampler3D uNoise;out vec4 o;
+/* the station as the engine draws it (its hull() in objects.js: the same plates, the same lights, the dish, the groove), so
+   that what we take over is the picture already there. p: the place in the station's own frame, d: the ray, g: how far we
+   have come from that picture; its lights then come apart into smaller ones and go */
+const vec3 DD=vec3(.60,.53,.60);
+float hull(vec3 p,vec3 d,float ndv,float px,float g,out vec3 al,out vec3 lit,out vec3 em,out vec3 n){n=p;em=lit=vec3(0.);
+  vec3 C=p-DD*1.28;float dk=length(C)-.46;if(dk<0.){vec3 q=(C-2.*dot(C,d)*d);q=C+d*(-dot(C,d)+sqrt(max(dot(C,d)*dot(C,d)-dot(C,C)+.2116,0.)));q=normalize(q);n=-q;
+    float a=acos(clamp(dot(q,-DD/length(DD)),-1.,1.)),rg=smoothstep(.40,.47,abs(fract(a*7.)-.5));vec3 u=normalize(cross(DD,vec3(0.,1.,0.))),v=cross(DD,u);float sp=abs(fract(atan(dot(q,u),dot(q,v))/TAU*8.)-.5);
+    al=vec3(.23,.235,.245)*(1.-.45*rg)*(.8+.3*smoothstep(.02,.05,sp));em=vec3(.25,1.2,.45)*smoothstep(.10,.03,a)*1.3;return 1.;}
+  float in_=step(abs(p.y),.013),wall=in_*step(.013,abs(p.y+d.y*.028/ndv));
+  float la=asin(clamp(p.y,-1.,1.)),lo=atan(p.z,p.x),B=floor(la*23.),cw=max(cos((B+.5)/23.),.08);vec2 c1=vec2(floor(lo*cw*13.),B),f1=vec2(fract(lo*cw*13.),fract(la*23.));
+  float B2=floor(la*64.),cw2=max(cos((B2+.5)/64.),.08);vec2 c2=vec2(floor(lo*cw2*40.),B2);float h=hs(c1+7.),h2=hs(c2+31.);
+  float ln=smoothstep(.0,.035,min(min(f1.x,1.-f1.x)*.7,min(f1.y,1.-f1.y)));al=vec3(.25,.255,.27)*(.86+.15*h+.16*(h2-.5)*step(.35,h))*mix(.76,1.,ln)*(.86+.28*texture(uNoise,p*1.3).r);
+  float eq=smoothstep(.075,.03,abs(p.y));al*=mix(1.,.72+.4*step(.5,h2),eq)*mix(1.,.45,in_)*mix(1.,.5,wall);
+  vec2 u3=vec2(lo*cw,la)*300.,c3=floor(u3),q3=abs(fract(fract(u3)*3.)-.5);float fd=smoothstep(.0042,.0012,px),w=step(.975-.05*eq,hs(c3+3.))*step(.42,hs(floor(c3/9.)+5.)),aa=px*900.*.6+.03;
+  float part=smoothstep(.27+aa,.27-aa,q3.x)*smoothstep(.20+aa,.20-aa,q3.y);w*=mix(1.,part*2.2*step(.3,hs(floor(u3*3.)+1.)),smoothstep(.0,.22,g))*(1.-smoothstep(.40,1.,g));
+  lit=vec3(1.,.86,.58)*(w*1.6*fd+.007*(1.-fd)*texture(uNoise,p*2.).g);em=in_*vec3(.9,.8,.6)*.10;return 0.;}
+/* the sky's own stars are faint from down here: a few more, fixed to the same sky */
+vec3 stars(vec3 d){vec2 a=d.xz/(1.+abs(d.y))*60.;vec2 id=floor(a),f=fract(a)-.5;float h=hs(id);if(h<.90)return vec3(0.);
+  vec2 at=vec2(hs(id+3.),hs(id+7.))*.7-.35;float r=length(f-at)/(60.*uPx*.8)*(1.+abs(d.y))*.85,b=(h-.90)*10.;return mix(vec3(.72,.82,1.),vec3(1.,.90,.74),hs(id+11.))*b*b*1.1*exp(-r*r)*uStar;}
+vec2 cell(vec2 q,vec2 c,float k,out vec2 f){vec2 p=q/c;if(mod(k,2.)>.5)p.y+=fract(floor(p.x)*.618+k*.37);else p.x+=fract(floor(p.y)*.618+k*.37);f=fract(p);return floor(p);}
+/* one size of plating: its blocks stand at different heights, throw shadows, and carry lights that are specks when they
+   first show and give way to the next size's as they grow. lt: the lights of the size above, x where, y how far they have gone */
+void level(vec2 q,float S,float foot,float k,float amp,vec2 sun,float lite,inout float tone,inout vec3 em,inout float sh,inout vec2 lt){
+  float w=smoothstep(2.5,9.,S/(foot*uGrow));if(w<=0.)return;vec2 c=S*vec2(1.,1.6),f,f2;vec2 id=cell(q,c,k,f);float h=hs(id+k*17.),h2=fract(h*61.7);
+  float hn=hs(cell(q+sun*S*.21,c,k,f2)+k*17.);sh*=1.-min(.85,amp*2.4)*w*smoothstep(.08,.30,hn-h);
+  vec2 cc=c;float hh=h;if(h2>.5){vec2 g=h2>.82?vec2(2.,1.):h2>.64?vec2(1.,2.):vec2(2.,2.);id+=floor(f*g)*.37+.11;f=fract(f*g);hh=hs(id*7.+k);cc=c/g;}
+  vec2 e=min(f,1.-f)*cc;float l=1.-smoothstep(foot*.3,max(.035*S,foot*1.2),min(e.x,e.y)),m=(1.-amp*.55+amp*1.1*hh)*(1.-(.22+amp*.7)*l);
+  /* a dish here and there: a bowl, dark on the side nearer the sun */
+  float ty=fract(hh*37.3);if(ty<.05&&k>2.5){vec2 d=(f-.5)*cc;float rad=min(cc.x,cc.y)*.42,rr=length(d)/rad,aa=foot/rad+.05,in_=smoothstep(1.+aa,1.-aa,rr);
+    m=mix(m,(.92-.55*rr*dot(d,sun)/(length(d)+1e-4)+.25*smoothstep(.16+aa,.16-aa,rr))*(1.-.3*smoothstep(.22,.0,abs(rr-.9))),in_);}
+  tone*=mix(1.,m,w);
+  /* some of the gaps between blocks are lit streets */
+  float st=smoothstep(4.,1.5,.02*S/foot)*step(.84,fract(h*271.9))*step(1.5,k);if(st>0.)em+=vec3(1.,.70,.36)*(1.-smoothstep(foot*.3,max(.02*S,foot*1.2),fract(h*113.1)<.5?e.x:e.y))*w*lite*.4*st;
+  if(uBurn>0.&&k>1.5&&k<4.5){float far=length(vec2(q.x,q.y-uEnd)),rad=20.+uBurn*520.;em+=FIRE*l*w*smoothstep(h,h+.2,uBurn*.5)*smoothstep(rad,rad*.4,far)*step(.45,fract(hh*53.7))*(.08+.92*exp(-far/(90.+uBurn*90.)));}
+  vec2 lc=S*vec2(.12,.075),hf=lc*vec2(.26,.34),wi;float go=smoothstep(.9,2.6,hf.x/foot),A=0.;
+  if(go<1.){float a=win(q,lc,hf,vec2(foot),wi),hw=hs(wi+k*3.);A=a*step(mix(.90,.40,lt.x),hw)*step(.66-.7*lt.x,fract(h*19.3));
+    em+=mix(vec3(1.,.86,.58),lampCol(fract(hw*23.7)),.45)*A*w*(1.-go)*mix(lite,1.,lt.x)*4.;}
+  lt=vec2(A*w,go);}
+void main(){vec2 uv=gl_FragCoord.xy/uRes*2.-1.;vec3 d=normalize(uBasis*vec3(uv*uTan,-1.));o=vec4(0.);float h=uCam.y;
+  if(h<=.02){float k=smoothstep(.02,-.03,d.y)*smoothstep(.1,-.3,h);o=vec4(FOG*k*(1.+1.6*exp(-abs(d.y)*9.)*exp(-d.x*d.x*5.))+stars(d)*(1.-k),k);return;}
+  float b=(R+h)*d.y,c=h*(2.*R+h),q=b*b-c;if(q<0.||b>0.){o=vec4(stars(d),0.);return;}float t=c/(-b+sqrt(q));vec3 H=vec3(uCam.x,R+h,0.)+d*t;vec3 n=H/R;
+  float x=R*asin(clamp(H.x/R,-1.,1.)),s=uD+R*atan(-H.z,H.y);float ndv=max(dot(n,-d),.02),foot=t*uPx/sqrt(ndv)*.8;
+  vec2 Q=vec2(x,s),sun=normalize(uL.xz*vec2(1.,-1.)+1e-4),lt=vec2(0.);float ax=abs(x),nl=max(dot(n,uL),0.);
+  /* districts: plains of plate and stretches of city, lighter and darker country */
+  float d1=vn(Q/410.+3.1),d2=vn(Q/97.+7.7),d3=d2*.7+d1*.3,city=max(smoothstep(.42,.62,d2*.62+d1*.38),smoothstep(70.,30.,ax));
+  float F=smoothstep(0.,1.,uFar);
+  float tone=.25*(.84+.30*d1),sh=1.,lite=(.10+.90*city)*(.3+1.1*d3)*(1.+2.2*smoothstep(60.,20.,ax));vec3 em=vec3(0.);
+  level(Q,310.,foot,1.,.09,sun,lite,tone,em,sh,lt);level(Q,86.,foot,2.,mix(.10,.22,city),sun,lite,tone,em,sh,lt);level(Q,25.,foot,3.,mix(.10,.34,city),sun,lite,tone,em,sh,lt);
+  level(Q,7.6,foot,4.,mix(.10,.36,city),sun,lite,tone,em,sh,lt);level(Q,2.3,foot,5.,mix(.10,.32,city),sun,lite,tone,em,sh,lt);level(Q,.72,foot,6.,.26,sun,lite,tone,em,sh,lt);level(Q,.21,foot,7.,.20,sun,lite,tone,em,sh,lt);
+  vec3 em0=em;
+  /* the belt round its middle, and the groove in it: from afar a line, from near a sunken city with the trench down the centre of it */
+  tone*=mix(1.,.86,smoothstep(112.+foot,112.-foot,ax));float band=smoothstep(21.+foot,21.-foot,ax);
+  tone*=mix(1.,.52,band);float rim=exp(-pow((ax-21.)/max(.07,foot),2.))*min(1.,.07/foot);em+=AMBER*rim*1.2*step(.45,hs(vec2(floor(s/6.),sign(x))));
+  float ter=exp(-pow((ax-9.)/max(.05,foot),2.))*min(1.,.05/foot);em+=BLUE*ter*.7*step(.3,hs(vec2(floor(s/11.),7.)));
+  float tr=smoothstep(1.+foot,1.-foot,ax)*min(1.,1./foot);tone*=1.-.93*tr;sh*=1.-tr;em*=1.-tr;
+  vec2 wi;float a=win(vec2(s,x),vec2(.31,.34),vec2(.035,.012),vec2(foot),wi);em+=tr*(lampCol(hs(wi))*a*step(.6,hs(wi+7.))*2.2+vec3(.25,.75,1.)*exp(-pow((ax-.11)/max(.015,foot),2.))*min(1.,.015/foot)*1.6);
+  if(uBurn>0.){float far=length(vec2(x,s-uEnd));em+=FIRE*(exp(-far*far/(40.+foot*foot*4.))*3.+tr*smoothstep(60.+uBurn*300.,10.,far)*1.5)*min(1.,uBurn*3.);}
+  vec3 al=mix(vec3(1.05,1.,.93),vec3(.94,1.,1.08),d3*.6+d1*.4)*tone;vec3 amb=uAmbC*2.2+vec3(.010,.016,.028)*1.5,add=vec3(0.);
+  if(uFar>0.){em=mix(em,em0*(1.-F),F);vec3 p=uSt*n,dl=uSt*d,ea,el,ee,en;float dish=hull(p,dl,ndv,t*uPx/R,1.-F,ea,el,ee,en),k=max(F,dish);
+    float enl=max(dot(en,uSt*uL),0.);nl=mix(nl,enl,k);sh=mix(sh,1.,k);al=mix(al,ea,k);amb=mix(amb,uAmbC*(2.+1.2*en.y),k);em*=1.-dish;
+    add=el+ee*k+ea*uSun*pow(1.-max(dot(en,-dl),0.),3.)*.10*k;}
+  vec3 col=al*(uSun*1.75*nl*sh+amb)+add;
+  /* lights show most where the sun does not reach */
+  col+=em*mix(1.,.30,smoothstep(0.,.35,nl)*sh);float fg=1.-exp(-uFog*t);col=mix(col,FOG,fg*.96);
+  float edge=smoothstep(0.,1.,q/(c*.004+uPx*uPx*(R+h)*(R+h)*3.));o=vec4(col*edge+stars(d)*(1.-edge),edge);}
+`,
+  };
+
+  /* the boxes. Which one it is says where it goes. */
+  const N = {
+    slab: 3,
+    pipe: 12,
+    wall: 110 * 14,
+    floor: 90 * 11,
+    top: 60 * 32,
+    ob: SL * 16,
+    tur: SL * 5,
+    ship: 3 * 10,
+    port: 26,
+  };
+  const COUNT = Object.keys(N).reduce((a, k) => a + N[k], 0);
+  O.trench = {
+    vs:
+      COM +
+      `
+uniform vec4 uOb[${SL}],uTu[${SL}],uShip[3];uniform float uNear;out vec3 vP,vN;out float vS,vY,vA;flat out vec4 vH,vE,vG;flat out int vK;out vec2 vF;flat out vec2 vZ;
+uvec4 rnd(uvec4 v){v=v*1664525u+1013904223u;v.x+=v.y*v.w;v.y+=v.z*v.x;v.z+=v.x*v.y;v.w+=v.y*v.z;v^=v>>16u;v.x+=v.y*v.w;v.y+=v.z*v.x;v.z+=v.x*v.y;v.w+=v.y*v.z;return v;}
+vec4 r4(int a,int b,int c){return vec4(rnd(uvec4(uint(a+40000),uint(b),uint(c),77u)))/4294967295.;}
+mat3 rz(float a){float c=cos(a),s=sin(a);return mat3(c,s,0.,-s,c,0.,0.,0.,1.);}
+void main(){int i=${COUNT - 1}-gl_InstanceID,f=gl_VertexID/6,k=gl_VertexID%6;vec2 q=vec2(k==1||k==2||k==4?1.:-1.,k==2||k==4||k==5?1.:-1.);
+  int ax=f/2;float sg=float(f%2)*2.-1.;vec3 n=vec3(0.),v;if(ax==0){n.x=sg;v=vec3(sg,q);}else if(ax==1){n.y=sg;v=vec3(q.x,sg,q.y);}else{n.z=sg;v=vec3(q,sg);}
+  vec3 c=vec3(0.),h=vec3(0.);float s=0.,far=88.,ty=1.,tz=1.;mat3 M=mat3(1.);vK=0;vH=vec4(.5);vec4 E=vec4(0.),L=vec4(1.,0.,0.,9.);bool fr=ax==2&&sg>0.;
+  /* c: middle (x, y, and z from the camera), h: half size, s: middle along the trench, ty and tz: how much narrower the top and the nose are */
+  if(i<${N.slab}){vK=1;c=i==0?vec3(0.,${FLOOR.toFixed(2)}-.5,-44.):vec3(i==1?-1.5:1.5,-.86,-44.);h=i==0?vec3(1.,.5,46.):vec3(.5,.855,46.);s=uD-c.z;vH=vec4(.42);}
+  else if((i-=${N.slab})<${N.pipe}){vK=2;float sd=float(i%2)*2.-1.;int j=i/2;c=vec3(sd*(j==0?.975:j==5?.90:j==3?.975:.972),j==0?-.035:j==1?-.40:j==2?-.445:j==3?-.93:j==4?-1.30:-1.655,-44.);
+    h=vec3(j==0?.035:j==5?.10:j==3?.032:j==2?.011:.019,j==0?.030:j==5?.045:j==3?.012:j==2?.011:.019,46.);s=uD-c.z;vH=vec4(.55,.5,float(j)/6.,.5);}
+  else if((i-=${N.pipe})<${N.wall}){vK=3;far=86.;int z=i/14;float cs=.80;int ci=int(floor(uD/cs))-1+z;int j=i%14;float sd=float(j%2)*2.-1.;int r=j/2;vH=r4(ci,j,3);vec4 g=r4(ci,j,4);s=(float(ci)+vH.x)*cs;
+    if(r==0){s=(float(ci)+.5)*cs;int m=((ci%6)+6)%6;if(m==0){h=vec3(.09,.855,.10);c=vec3(sd*.95,-.86,0.);vK=4;if(ax==0){E=vec4(barCol(floor((s+2.)/4.8),sd)*4.5,.5);L.w=.012;}else if(fr&&vH.y>.5){E=vec4(AMBER*1.6,0.);L.w=.008;}}else if(m==3){h=vec3(.045,.40,.035);c=vec3(sd*.97,-1.29,0.);ty=.6;}}
+    else{if(vH.y<.28)h=vec3(.012+.02*g.x,.010+.016*g.y,.22+.50*g.z);else if(vH.y<.46)h=vec3(.02+.05*g.x,.10+.22*g.y,.012+.02*g.z);else if(vH.y<.86)h=vec3(.015+.075*g.x*g.x,.025+.13*g.y*g.y,.07+.30*g.z*g.z);else h=vec3(.008,.07+.13*g.y,.15+.30*g.z);
+      c=vec3(sd*(1.-h.x*.8),min(-1.62+(float(r-1)+.15+.7*g.w)*.27,-.03-h.y),0.);}c.z=uD-s;}
+  else if((i-=${N.wall})<${N.floor}){vK=5;far=78.;int z=i/11;float cs=.90;int ci=int(floor(uD/cs))-1+z;int j=i%11;vH=r4(ci,j,5);vec4 g=r4(ci,j,6);s=(float(ci)+vH.x)*cs;float sd=j%2==0?-1.:1.;float x=.20+.76*g.w;
+    h=vec3(.03+.075*g.x,.02+.15*g.y*g.y*smoothstep(.15,.9,x),.04+.20*g.z);if(vH.y>.8)h=vec3(.016+.014*g.x,.016+.014*g.x,.30+.40*g.z);c=vec3(sd*(x+h.x*.3),${FLOOR.toFixed(2)}+h.y,uD-s);}
+  else if((i-=${N.floor})<${N.top}){vK=6;far=78.;int z=i/32;float cs=1.35;int ci=int(floor(uD/cs))-1+z;int j=i%32;float sd=float(j%2)*2.-1.;float r=float(j/2);vH=r4(ci,j,7);vec4 g=r4(ci,j,8);s=(float(ci)+vH.x)*cs;float x=1.12+r*.55+r*r*.11;
+    h=vec3(.10+.035*r+.10*g.x,.02+.10*g.y*g.y+.004*r*r*g.y,.10+.03*r+.34*g.z);
+    if(vH.w>.955&&r>1.){h.xz*=.5;h.y=.35+.9*g.y+.06*r;ty=.55;}else if(vH.w<.045&&r>2.){h=vec3(.012,.45+.8*g.y,.012);}else if(vH.w<.11&&r>.5){h=vec3(.22+.03*r,.04+.05*g.y,.42+.03*r);}
+    c=vec3(sd*(x+h.x+.35*g.w*(1.+.2*r)),h.y-.02,uD-s);}
+  else if((i-=${N.top})<${N.ob}){far=74.;vec4 b=uOb[i/16];int j=i%16;int kd=int(b.y+.5);vK=70+kd;s=b.x;vH=r4(int(b.z),j,9);vH.w=float(j)/16.;
+    if(kd==1){        /* a truss bridge to go under, red lamps hanging from it */
+      if(j==0){h=vec3(1.05,.02,.12);c=vec3(0.,-.26,0.);}else if(j==1){h=vec3(1.05,.025,.03);c=vec3(0.,-.50,0.);}
+      else if(j<12){h=vec3(.012,.155,.012);M=rz(j%2==0?.70:-.70);c=vec3(-.90+float(j-2)*.20,-.38,0.);}else if(j<14){h=vec3(.13,.24,.20);c=vec3(j==12?-.95:.95,-.40,0.);}else{h=vec3(.03,.02,.03);c=vec3(j==14?-.45:.45,-.545,0.);E=vec4(1.,.07,.03,0.)*3.2;}}
+    else if(kd==2){   /* a low block to go over */
+      if(j==0){h=vec3(1.02,.26,.22);c=vec3(0.,-1.44,0.);}else if(j<9){h=vec3(.05+.06*vH.x,.04+.09*vH.y,.08+.1*vH.z);c=vec3(-.88+float(j-1)*.25,-1.18+h.y*.6,(vH.z-.5)*.2);}else if(j<11){h=vec3(.10,.30,.12);c=vec3(j==9?-.90:.90,-1.0,0.);ty=.7;}}
+    else if(kd==3||kd==4){float sd=kd==3?-1.:1.;   /* a block out from one wall */
+      if(j==0){h=vec3(.46,.86,.26);c=vec3(sd*.56,-.86,0.);}else if(j<12){h=vec3(.03+.07*vH.x,.05+.16*vH.y,.06+.24*vH.z);c=vec3(sd*(.10+.10*vH.x),-1.55+float(j-1)*.14,0.);}else if(j<14){h=vec3(.40,.012,.30);c=vec3(sd*.60,j==12?-.45:-1.25,0.);}}
+    else if(kd==5){   /* a ring to go through, lit round the inside */
+      if(j<8){float an=float(j)*.7854;M=rz(an);h=vec3(.30,.07,.09);c=vec3(0.,-.86,0.)+M*vec3(0.,.65,0.);if(fr){E=vec4(vec3(.55,.9,1.)*2.6,.4);L=vec4(0.,1.,-.045,.012);}else if(ax==1&&sg<0.){E=vec4(vec3(.45,.85,1.)*2.2,.4);L.w=.02;}}else if(j<10){h=vec3(.14,.045,.05);c=vec3(j==8?-.86:.86,-.86,0.);}else if(j<14){h=vec3(.05,.10,.05);M=rz(j%2==0?.7854:-.7854);c=vec3(j%2==0?-.70:.70,j<12?-.22:-1.50,0.);if(j>=12)M=rz(j%2==0?-.7854:.7854);}}
+    else if(kd==6){   /* a slot between a block above and a block below */
+      if(j==0){h=vec3(1.02,.30,.16);c=vec3(0.,-.33,0.);}else if(j==1){h=vec3(1.02,.26,.16);c=vec3(0.,-1.44,0.);}else if(j<4){h=vec3(.12,.30,.10);c=vec3(j==2?-.82:.82,-.90,0.);}else if(j<10){h=vec3(.04+.05*vH.x,.03+.05*vH.y,.03);c=vec3(-.75+float(j-4)*.30,j%2==0?-.33:-1.44,.17);}}
+    c.z=uD-s;}
+  else if((i-=${N.ob})<${N.tur}){vK=8;far=74.;vec4 b=uTu[i/5];int j=i%5;s=b.x;vH=vec4(.5,.5,b.z,float(j));if(b.y!=0.){vec3 at=vec3(b.y,.0,uD-s);vec3 z=normalize(vec3(uCam.xy,0.)+vec3(0.,0.,-1.5)-at-vec3(0.,.2,0.)),x=normalize(cross(vec3(0.,1.,0.),z)),y=cross(z,x);
+    if(j==0){h=vec3(.15,.06,.15);c=at+vec3(0.,.05,0.);ty=.75;}else if(j==1){h=vec3(.10,.075,.12);M=mat3(x,y,z);c=at+vec3(0.,.19,0.);tz=.6;}else if(j<4){h=vec3(.015,.015,.22);M=mat3(x,y,z);c=at+vec3(0.,.20,0.)+z*.30+x*(j==2?-.05:.05);E=vec4(vec3(.25,1.,.40)*b.z*3.5,0.);}else{h=vec3(.012,.07,.012);c=at+vec3(-.06,.31,.05);E=vec4(.8,.08,.04,0.);}}}
+  else if((i-=${N.tur})<${N.ship}){vK=9;far=200.;vec4 b=uShip[i/10];int j=i%10;M=rz(b.w);vec3 p=vec3(0.);
+    /* a wingman: a dart on a delta wing, two engines, two fins */
+    if(j==0){h=vec3(.020,.014,.12);tz=.3;}else if(j==1){h=vec3(.13,.004,.07);p=vec3(0.,-.003,.05);tz=.10;}else if(j==2){h=vec3(.010,.010,.035);p=vec3(0.,.020,-.02);tz=.5;}
+    else if(j<5){h=vec3(.016,.016,.06);p=vec3(j==3?-.05:.05,.006,.10);if(fr)E=vec4(.7,1.5,3.4,0.);}else if(j<7){h=vec3(.003,.028,.03);p=vec3(j==5?-.05:.05,.036,.12);ty=.5;}else if(j<9){h=vec3(.006,.006,.05);p=vec3(j==7?-.125:.125,0.,.08);}else{h=vec3(.03,.003,.02);p=vec3(0.,.012,.13);E=vec4(.12,.3,.6,0.);}
+    c=b.xyz+M*p;if(b.z>2.)h*=0.;s=uD-c.z;vH=vec4(.6,.5,.5,float(j));}
+  else{i-=${N.ship};vK=10;far=88.;int j=i;float z0=uD-uEnd;s=uEnd;vH=vec4(.45,.3,.5,float(j));if(z0>-96.){float bn=min(1.,uBurn*2.);
+    /* the end of the trench: a wall across it with a port in its face */
+    if(j<2){h=vec3(.415,.86,20.);c=vec3(j==0?-.585:.585,-.86,-20.);}else if(j<4){h=vec3(.17,.345,20.);c=vec3(0.,j==2?-.345:-1.375,-20.);}else if(j==4){h=vec3(.17,.17,.02);c=vec3(0.,-.86,-1.3);E=vec4(mix(vec3(.15,.9,1.)*1.2,FIRE*4.,bn),0.);}
+    else if(j<7){h=vec3(.55,.05,.06);c=vec3(0.,j==5?-.36:-1.36,.06);}else if(j<9){h=vec3(.05,.45,.06);c=vec3(j==7?-.50:.50,-.86,.06);}
+    else if(j<11){h=vec3(.295,.035,.10);c=vec3(0.,j==9?-.60:-1.12,.10);if(fr){E=vec4(mix(vec3(.6,.95,1.),FIRE,bn)*3.,0.);L=vec4(0.,1.,0.,.010);}}else if(j<13){h=vec3(.035,.225,.10);c=vec3(j==11?-.26:.26,-.86,.10);if(fr){E=vec4(mix(vec3(.6,.95,1.),FIRE,bn)*3.,0.);L.w=.010;}}
+    else if(j<17){h=vec3(.012,.15,.012);float sx=j%2==0?-1.:1.,sy=j<15?1.:-1.;M=rz(-sx*sy*.7854);c=vec3(sx*.38,-.86+sy*.38,.05);}
+    else if(j<19){h=vec3(.12,.86,.35);c=vec3(j==17?-.88:.88,-.86,.35);tz=.55;}else if(j<21){h=vec3(.76,.04,.12);c=vec3(0.,j==19?-.20:-1.52,.12);}
+    else if(j<25){h=vec3(.03);c=vec3(j%2==0?-.50:.50,j<23?-.36:-1.36,.14);E=vec4(1.,.08,.03,0.)*3.;}else{h=vec3(1.,.04,.10);c=vec3(0.,-.10,.02);}
+    c.z+=z0;}}
+  if(h.x<=0.){gl_Position=vec4(2.,2.,2.,1.);vA=0.;vY=0.;vS=0.;vP=vec3(0.);vN=vec3(0.);vF=vec2(0.);vZ=vec2(0.);vE=vec4(0.);vG=vec4(0.);return;}
+  bool cell_=vK==6||vK==3||vK==4||vK==5||vK>=70||vK==8;if(cell_)c.y-=dot(c.xz,c.xz)/(2.*R);
+  vec3 w=v*h;if(ty!=1.)w.xz*=mix(1.,ty,v.y*.5+.5);if(tz!=1.)w.xy*=mix(1.,tz,.5-v.z*.5);
+  vec3 p=c+M*w;n=M*n;vF=ax==0?v.zy*h.zy:ax==1?v.zx*h.zx:v.xy*h.xy;vZ=ax==0?h.zy:ax==1?h.zx:h.xy;
+  float drop=cell_?dot(c.xz,c.xz)/(2.*R):0.;if(vK<3||vK==10){drop=p.z*p.z/(2.*R);p.y-=drop;}
+  vP=p;vN=n;vS=uD-p.z;vY=p.y+drop;vE=E;vG=L;vec3 e=transpose(uBasis)*(p-vec3(uCam.xy,0.));
+  vA=vK==9?1.:smoothstep(far,far*.64,length(p-vec3(uCam.xy,0.)))*uNear;
+  if(vK>=3&&vK<10&&vK!=9&&s>uEnd-.5&&c.y<.1&&abs(c.x)<1.1){gl_Position=vec4(2.,2.,2.,1.);return;}
+  float zn=.015,zf=140.;gl_Position=vec4(e.xy/uTan,(-e.z*(zf+zn)-2.*zf*zn)/(zf-zn),-e.z);}
+`,
+    fs:
+      COM +
+      `
+uniform float uHit;uniform vec4 uFl[${NL}];uniform vec3 uFc[${NL}];in vec3 vP,vN;in float vS,vY,vA;flat in vec4 vH,vE,vG;flat in int vK;in vec2 vF;flat in vec2 vZ;out vec4 o;
+void main(){vec3 n=normalize(vN),V=vP-vec3(uCam.xy,0.);float t=length(V),y=vY;vec3 em=vec3(0.),tint=vec3(1.);
+  bool sx=abs(n.x)>.5,sy=abs(n.y)>.5,str=vK<8||vK>=70||vK==10;vec2 u=sx?vec2(vS,y):sy?vec2(vS,vP.x):vec2(vP.x,y);vec2 fw=max(fwidth(u),1e-5);vec2 bl=fw;if(sx||sy)bl.x+=uBlur;
+  float al=vK==1?.21:.15+.13*vH.x,seed=vH.y*50.+float(vK);if(vH.z>.92&&vK>2)tint=vec3(1.10,.98,.84);
+  /* painted metal: big panels of several kinds (louvres, recesses, ribbing, a stripe of colour), then the plates themselves */
+  {vec2 c=vec2(.92,.31),p=u/c;p.x+=fract(floor(p.y)*.381+seed);vec2 id=floor(p),f=fract(p);float g2=hs(id+seed+41.);
+    if(g2>.42){vec2 sp=g2>.84?vec2(3.,1.):g2>.62?vec2(1.,2.):vec2(2.,1.);id+=floor(f*sp)*.37+.11;f=fract(f*sp);c/=sp;}
+    float g=fract(g2*37.3+id.x*.37+id.y*.61),ty=fract(g*61.7);vec2 e=min(f,1.-f)*c;float w=smoothstep(1.2,4.,c.y/fw.y)*smoothstep(1.2,4.,c.x/bl.x);
+    float l=1.-smoothstep(0.,1.,min(e.x/max(.005,bl.x*1.2),e.y/max(.005,fw.y*1.2))),in_=smoothstep(.016,.028,min(e.x,e.y)),m=1.;
+    if(ty<.13)m=mix(1.,mix(.66,.42+.5*smoothstep(-.4,.4,sin(u.y*392.7)),smoothstep(.0050,.0015,fw.y)),in_);
+    else if(ty<.28)m=mix(1.,.60,in_)*(1.-.4*in_*smoothstep(.07,.02,(1.-f.y)*c.y));
+    else if(ty<.35)m=mix(1.,mix(.86,.66+.44*abs(fract(u.x/.045)-.5)*2.,smoothstep(.02,.006,bl.x)),in_);
+    else if(ty<.41)tint=mix(tint,g>.5?vec3(1.34,.82,.40):vec3(1.30,.50,.38),step(abs(f.y-.74),.07)*w*in_);
+    al*=mix(1.,(.80+.40*g)*m*(1.-.6*l),w)*(1.+.30*w*smoothstep(.016,.006,e.y)*step(f.y,.5)*(1.-l));}
+  {vec2 c=vec2(.28,.085),p=u/c;p.x+=fract(floor(p.y)*.618+seed);vec2 id=floor(p),f=fract(p);float w=smoothstep(1.2,4.5,.085/max(bl.x*.5,fw.y)),g=fract(id.x*.37+id.y*.71+seed);
+    vec2 e=min(f,1.-f)*c/vec2(bl.x,fw.y);float l=1.-clamp(min(e.x,e.y)*.8,0.,1.);al*=mix(1.,(.88+.24*g)*(1.-.26*l),w);}
+    /* worn edges on whatever stands proud */
+  if(vK>2){vec2 e=vZ-abs(vF);float k=1.-smoothstep(0.,.006+fw.y,min(e.x,e.y));al*=1.+.8*k*smoothstep(.05,.01,fw.y);}
+  vec2 id;bool wall=!sy&&vK!=2&&str,flr=vK==1&&sy&&y<-1.,ob=vK>=70&&n.z>.5;
+  /* windows: specks, in rows along a floor, a lit stretch and then a long dark one; stretches of wall differ, some glitter and some are dark */
+  float a=win(u,sy?vec2(.16,.13):vec2(.019,.031),sy?vec2(.016,.005):vec2(.0042,.0017),bl,id),hi=hs(id+vH.w*17.+vH.z*9.);vec2 gid=floor(id/vec2(40.,5.));
+  float cl=hs(gid+vH.z*31.+float(vK)),row=fract(cl*7.3+id.y*.618+floor(id.x/13.)*.381),sec=.5+.5*sin(floor(vS/23.)*12.9898+(vP.x<0.?1.:4.));
+  float on=sy?step(.88,hi)*float(vK>2&&str&&vK!=10):float(wall)*min(step(mix(.78,.28,sec),cl)*step(.40,row)*step(.42,hi)+step(.985,fract(hi*13.7)),1.);
+  em+=lampCol(sy||fract(hi*29.3)>.7?fract(hi*51.1):fract(cl*17.3))*a*on*(sy?2.:4.2*(1.+.25*uPulse));
+  /* lamps in a row on what crosses the trench */
+  if(ob){int kd=vK-70,j=int(vH.w*16.+.5);vec2 lp=vF/vec2(.17,.26)+.5,lf=(fract(lp)-.5)*vec2(.17,.26);float k=floor(lp.x)+floor(lp.y)*3.;
+    float a2=smoothstep(.012+fw.x,.012-fw.x,abs(lf.x))*smoothstep(.008+fw.y,.008-fw.y,abs(lf.y))*float(j==0||(kd==6&&j==1)||(kd==1&&j<2))*step(.5,fract(k*.37+vH.x));
+    em+=(kd==1?WHITE:fract(k*.61+vH.y)<.6?AMBER:vec3(1.,.10,.05))*a2*2.2;}
+  /* a lit bay in the wall now and then */
+  if(vK==1&&sx){vec2 bc=vec2(11.5,.85),bp=u/bc,bi=floor(bp),bf=(fract(bp)-.5)*bc;float bh=fract(sin(bi.x*12.9898+bi.y*78.233+(vP.x<0.?3.:9.))*43758.5453);vec2 bd=vec2(.5+.6*fract(bh*7.3),.075)-abs(bf-vec2(0.,.1));float in_=smoothstep(0.,.012+fw.y,min(bd.x,bd.y))*step(.6,bh);
+    float mu=smoothstep(.10,.10+bl.x/.07,abs(fract(u.x/.07)-.5));em=mix(em,(bh>.8?vec3(.16,.50,.62):vec3(.62,.36,.14))*(.10+.55*smoothstep(.05,-.075,bf.y-.1))*(.35+.65*mu)+WHITE*.9*smoothstep(.006+fw.y,.006-fw.y,abs(bf.y-.035))*mu,in_);al*=1.-.8*in_;}
+  /* whatever this face gives off by itself: all of it, or a line along it */
+  {float q=max(fw.x,fw.y);em+=vE.rgb*smoothstep(vG.w+q,vG.w-q,abs(dot(vF,vG.xy)-vG.z))*min(1.,vG.w/q+.3)*(1.+uPulse*vE.a);}
+  float ax_=abs(vP.x),end=uEnd-vS;
+  if(flr){float r=exp(-pow((ax_-.115)/max(.0045,fw.y),2.))*min(1.,.0045/fw.y*1.6);em+=vec3(.20,.72,1.)*r*3.4*(1.+.5*uPulse);al*=1.-.3*smoothstep(.03,.0,abs(ax_-.115)-.03);}
+  if(vK==9)al=.36;
+  /* down the port: lit from its far end, rings along it */
+  if(vK==10&&vH.w<3.5&&abs(n.z)<.5&&max(ax_,abs(y+.86))<.175){float dp=max(-end,0.);em+=mix(vec3(.10,.42,.50),FIRE*2.5,min(1.,uBurn*2.))*exp(-dp*2.2)*(.6+.4*step(.5,fract(dp*4.)));}
+  /* the sun comes in over the right-hand rim and stops partway down the left wall; what that wall catches, it throws across */
+  float lit=1.;if(y<0.&&abs(vP.x)<=1.02){float up=y+(1.-vP.x)*uL.y/max(uL.x,.05);lit=smoothstep(-.012-fw.y,.012+fw.y,up);}
+  float nl=max(dot(n,uL),0.),ao=y<0.?mix(.32,1.,smoothstep(-1.75,.05,y)):.55+.45*smoothstep(0.,.16,y);if(vK>2&&str&&!sy&&y>0.)ao=.5+.5*smoothstep(0.,.12,y);
+  vec3 base=vec3(.97,1.,1.06)*al*tint;vec3 c=base*(uSun*1.75*nl*lit+(uAmbC*2.2+vec3(.020,.032,.058))*(.75+.5*n.y)*ao+vec3(.03,.10,.16)*.35*max(-y-.9,0.)*(1.-abs(n.y)));
+  if(y<0.){c+=base*uSun*.20*clamp(uL.x*2.,0.,1.)*(max(-n.x,0.)+.35*max(n.y,0.))*smoothstep(-1.7,-.35,y);
+    /* the wall beside each pilaster stands in its glow, and the floor in the glow of the rails */
+    if(str){float pm=floor((vS+2.)/4.8),pd=vS-(pm*4.8+.4),rd=(ax_-.115)*7.;c+=base*(barCol(pm,sign(vP.x))*smoothstep(.55,1.,ax_)*.55/(1.+pd*pd*9.)+vec3(.20,.72,1.)*.5*max(n.y,0.)*step(y,-1.5)/(1.+rd*rd*3.));}}
+  /* a gun firing, a bolt striking: each lights what is round it for a moment */
+  {vec3 l0=uFl[0].xyz-vP,l1=uFl[1].xyz-vP;float d0=dot(l0,l0),d1=dot(l1,l1);c+=base*(uFc[0]*uFl[0].w*(max(dot(n,l0),0.)*inversesqrt(d0+1e-4)*.8+.2)/(1.+d0*5.)+uFc[1]*uFl[1].w*(max(dot(n,l1),0.)*inversesqrt(d1+1e-4)*.8+.2)/(1.+d1*5.));}
+  /* what is burning up ahead lights the walls */
+  {float e=exp(-abs(end)*.22);c+=base*vec3(9.,4.6,1.8)*e*(uHit*.22+.3*min(1.,uBurn*2.)*e);}
+  c+=em;c=mix(c,FOG*(1.+uHit*1.5),1.-exp(-uFog*t));o=vec4(c*vA,vA);}
+`,
+  };
+
+  /* bolts, engine trails, torpedoes, sparks and fire: lines of light */
+  O.bolts = {
+    vs:
+      COM +
+      `
+uniform vec4 uA[${NB}],uB[${NB}];out vec2 vU;flat out vec4 vC;
+void main(){vec4 a=uA[gl_InstanceID],b=uB[gl_InstanceID];vU=vec2(0.);vC=vec4(0.);gl_Position=vec4(2.,2.,2.,1.);if(a.w<=0.)return;vec3 A=transpose(uBasis)*(a.xyz-vec3(uCam.xy,0.)),B=transpose(uBasis)*(b.xyz-vec3(uCam.xy,0.));
+  float nz=-.03;if(A.z>nz&&B.z>nz)return;if(A.z>nz)A=mix(A,B,(A.z-nz)/(A.z-B.z));if(B.z>nz)B=mix(B,A,(B.z-nz)/(B.z-A.z));vec2 S=.5*uRes,p=A.xy/-A.z/uTan*S,q=B.xy/-B.z/uTan*S,m=q-p;float l=length(m);m=l>.01?m/l:vec2(1.,0.);
+  vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1);float z=mix(A.z,B.z,c.x),w=a.w/-z/uTan.y*S.y,s=clamp(w,1.,uRes.y*.16)*3.5;vec2 P=mix(p,q,c.x)+m*(c.x*2.-1.)*s+vec2(-m.y,m.x)*(c.y*2.-1.)*s;gl_Position=vec4(P/S,0.,1.);
+  float zn=.015,zf=140.;gl_Position.z=((-z*(zf+zn)-2.*zf*zn)/(zf-zn))/-z;
+  vU=vec2(mix(-3.5,l/s*3.5+3.5,c.x),(c.y*2.-1.)*3.5);int k=int(b.w+.5);float g=fract(b.w+.5)*2.;vec3 K=k==0?vec3(.10,1.,.24):k==1?vec3(1.,.30,.16):k==2?vec3(.25,.60,1.):k==3?vec3(1.,.72,.45):vec3(1.,.50,.14);vC=vec4(K*min(1.,w)*(g>0.?g:1.),l/s*3.5);}
+`,
+    fs:
+      S.HEAD +
+      `in vec2 vU;flat in vec4 vC;out vec4 o;void main(){float x=max(max(-vU.x,vU.x-vC.a),0.),r=sqrt(x*x+vU.y*vU.y);o=vec4(vC.rgb*(exp(-r*r*.9)*2.6+exp(-r*1.5)*.7)*smoothstep(3.5,2.4,r)+vec3(2.2)*max(vC.r,max(vC.g,vC.b))*exp(-r*r*5.),0.);}`,
+  };
+
+  /* ---- the flight ---- */
+  const add = (a, b, k) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k],
+    sub = (a, b) => add(a, b, -1),
+    mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+    len = (a) => Math.sqrt(dot(a, a)),
+    norm = (a) => mul(a, 1 / (len(a) || 1));
+  const cross = (a, b) => [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x)),
+    ease = (x) => {
+      x = clamp(x, 0, 1);
+      return x * x * x * (x * (x * 6 - 15) + 10);
+    },
+    mix = (a, b, k) => a + (b - a) * k;
+  /* the turn (yaw, pitch, roll) that looks along l with u up, the way the engine counts them */
+  function turnOf(l, u) {
+    const p = Math.asin(clamp(l[1], -1, 1)),
+      y = Math.atan2(-l[0], -l[2]),
+      b = mul(l, -1),
+      r = [Math.cos(y), 0, -Math.sin(y)],
+      U = cross(b, r);
+    return { yaw: y, pitch: p, roll: Math.atan2(-dot(u, r), dot(u, U)) };
+  }
+  const axes = (o) => {
+    const cy = Math.cos(o.yaw),
+      sy = Math.sin(o.yaw),
+      cp = Math.cos(o.pitch),
+      sp = Math.sin(o.pitch),
+      b = [sy * cp, -sp, cy * cp],
+      r = [cy, 0, -sy],
+      u = cross(b, r),
+      c = Math.cos(o.roll),
+      s = Math.sin(o.roll);
+    return { look: mul(b, -1), up: add(mul(u, c), r, -s) };
+  };
+
+  /* from: the pose we are in. p: the station. */
+  function start(w, p, from, seed) {
+    const a = axes(from),
+      v = sub(from.p, p.pos),
+      n = p.n,
+      u = norm(add(v, n, -dot(v, n)));
+    let f = cross(n, u);
+    if (dot(f, a.up) < 0) f = mul(f, -1);
+    const h0 = len(v) - p.r;
+    w.run = {
+      p: p,
+      u: u,
+      f: f,
+      x: cross(f, u),
+      from: from,
+      look: a.look,
+      up: a.up,
+      off: sub(from.p, add(p.pos, u, p.r + h0)),
+      a: 0,
+      h: (h0 / p.r) * R,
+      x0: 0,
+      y: 1e9,
+      D: 0,
+      roll: 0,
+      yaw: 0,
+      pitch: -1.5,
+      k: 0,
+      stage: 'in',
+      in_: 0,
+      slots: [],
+      shots: [],
+      seed: seed || 1,
+      n: 0,
+      gun: 0,
+      hit: 0,
+      end: 1e6,
+      out: 0,
+      torp: null,
+      ships: 0,
+      pulse: 0,
+      vx: 0,
+      vy: 0,
+      burn: 0,
+      fl: [],
+      sp: [],
+      speed: CRUISE,
+      lastk: 0,
+      fleet: FORM.map((q) => ({ x: q[0], y: -0.8, vx: 0, vy: 0, z: 9, roll: 0 })),
+    };
+    w.run.y = w.run.h;
+    w.run.y0 = w.run.h;
+    /* when our own globe takes over; the turn to fly along the surface is done by then, so both pictures have one camera */
+    w.run.T = Math.max(2.5, 1.7 + Math.max(0, w.run.h - JIN * R) / VTOP);
+    w.run.j = JOIN;
+    return w.run;
+  }
+  const rnd = (r) => {
+    r.seed = (r.seed * 48271) % 2147483647;
+    return r.seed / 2147483647;
+  };
+  /* the safe line through each kind of obstacle; FORM: where the wingmen fly from it (x, y, and how far ahead) */
+  const LIVE = {
+      0: [0, -0.86],
+      1: [0, -1.06],
+      2: [0, -0.58],
+      3: [0.5, -0.86],
+      4: [-0.5, -0.86],
+      5: [0, -0.86],
+      6: [0, -0.9],
+    },
+    LOOK = 8.5;
+  const FORM = [
+    [-0.34, 0.06, -3.4, 0],
+    [0.36, 0.15, -5.4, 2],
+    [-0.05, 0.24, -8.2, 4],
+  ];
+  const aim = (r, s) => {
+    for (let i = 0; i < r.slots.length; i++) {
+      const q = r.slots[i].s - s;
+      if (q > -0.6 && q < LOOK) return r.slots[i].k;
+      if (q >= LOOK) break;
+    }
+    return 0;
+  };
+  /* a flash of light at a place in the trench, and sparks from it */
+  function flash(r, p, c, a, n) {
+    r.fl.push({ x: p[0], y: p[1], s: r.D - p[2], c: c, a: a });
+    if (r.fl.length > NL) r.fl.shift();
+    for (let i = 0; i < n && r.sp.length < 18; i++) {
+      const v = norm([rnd(r) - 0.5 - p[0] * 0.4, rnd(r) * 0.9 + 0.1, rnd(r) - 0.5]);
+      r.sp.push({ p: p.slice(), v: mul(v, 1.2 + 3.2 * rnd(r)), l: 0.25 + 0.3 * rnd(r) });
+    }
+  }
+  /* one step on */
+  function step(w, dt, t) {
+    const r = w.run,
+      fx = w.fx;
+    r.a += dt;
+    r.hit *= Math.exp(-dt / 0.5);
+    /* the lights swell once a second, well under the three a second that nothing here may pass */
+    r.pulse = Math.exp(-(r.a % 1) / 0.16);
+    if (r.burn > 0) r.burn += dt;
+    if (r.stage === 'out') {
+      /* back to where we came in; once there the weapon charges, and goes wrong. After that the time to watch it stands */
+      r.out += dt;
+      r.k = Math.max(0, r.k - dt / 0.7);
+      if (r.k > 0) follow(w, r);
+      if (fx.over < 0) {
+        fx.until = Math.max(fx.until, t + 3);
+        if (!r.fired && r.out > back(r) - 0.8) {
+          r.fired = t;
+          fx.fire = t;
+        }
+        if (r.fired && t - r.fired > 2.8) {
+          fx.over = t;
+          fx.until = t + 8;
+        }
+      }
+      return;
+    }
+    fx.until = t + 3;
+    const near = r.in_ > 0 || (r.y < JIN * R && r.a >= r.T);
+    if (near && !r.in_) r.j = Math.max(0.1, r.y / R);
+    if (near) {
+      r.k = Math.min(1, r.k + dt / 0.8);
+      r.in_ += dt;
+    }
+    /* down: at the top speed at first, so that it takes its time to grow; then slowing, the height falling by the same share
+       every second, so each second shows as much that is new as the last */
+    const pace = Math.min(PACE, VTOP / Math.max(1, r.y)) * ease(r.a / 3.4);
+    const speed = CRUISE + Math.min(120, Math.max(0, r.y) * 0.22) * ease(r.in_ / 2.5);
+    if (near) r.D += speed * dt;
+    r.speed = speed;
+    /* over the surface, how far we have flown is also how far round the station we are: the engine's picture of it must agree */
+    if (near && r.y > 1) {
+      const q = (speed * dt) / R,
+        u = r.u,
+        f = r.f;
+      r.u = norm(add(mul(u, Math.cos(q)), f, Math.sin(q)));
+      r.f = norm(add(mul(f, Math.cos(q)), u, -Math.sin(q)));
+    }
+    const first = Math.floor(r.D / GAP);
+    while (r.slots.length && r.slots[0].n < first - 1) r.slots.shift();
+    while (r.slots.length < SL) {
+      const n = r.slots.length ? r.slots[r.slots.length - 1].n + 1 : first - 1,
+        s = n * GAP + 6;
+      let k = 0;
+      /* nothing is made near us: a new one is always the farthest, in the haze */
+      if (near && r.y < 30 && s < r.end - 17 && rnd(r) > 0.12) {
+        k = 1 + Math.floor(rnd(r) * 6);
+        if (k === r.lastk) k = (k % 6) + 1;
+        r.lastk = k;
+      }
+      r.slots.push({
+        n: n,
+        s: s,
+        k: k,
+        side: rnd(r) < 0.5 ? -1 : 1,
+        id: Math.floor(rnd(r) * 9999),
+        fl: 0,
+      });
+    }
+    if (r.y < -0.35 && r.stage === 'in') {
+      r.stage = 'trench';
+      r.j = JOIN;
+      r.in2 = 0;
+    }
+    if (r.stage === 'trench') {
+      r.in2 += dt;
+      r.ships = Math.min(1, r.ships + dt / 3.5);
+      /* the end goes beyond everything already standing, so nothing has to be taken away */
+      if (r.in2 > 5) {
+        r.end = r.slots[r.slots.length - 1].s + 13;
+        r.stage = 'end';
+      }
+    }
+    const rem = r.end - r.D;
+    if (r.stage === 'end' && rem < 9) {
+      // over the top, and up
+      r.vy =
+        Math.max(0, r.vy) + dt * (3.2 + 0.72 * Math.max(0, r.vy) * (1 - Math.min(1, r.vy / 260)));
+      r.y += r.vy * dt;
+      const dip = Math.acos(R / (R + Math.max(0, r.y))),
+        kk = ease(clamp(Math.log(Math.max(1, r.y) / 1.5) / Math.log(14), 0, 1));
+      const want = mix(Math.min(0.22, Math.atan2(r.vy, speed) * 0.8), 0.04 - dip, kk);
+      r.pitch += (want - r.pitch) * (1 - Math.exp(-dt * 3.2));
+      r.x0 *= Math.exp(-dt * 2);
+      r.vx = 0;
+      r.yaw *= Math.exp(-dt * 2);
+      r.roll += (0.22 * Math.sin(Math.PI * kk) - r.roll) * (1 - Math.exp(-dt * 2));
+      if (r.y >= JOIN * R) {
+        r.stage = 'out';
+        r.out = 0;
+        r.vk = r.vy / R;
+        r.y = JOIN * R;
+        home(w, r);
+      }
+    } else if (r.y > 1) {
+      const y0 = r.y;
+      r.y += (LIVE[0][1] - r.y) * (1 - Math.exp(-dt * pace));
+      r.vy = dt > 0 ? Math.max(-2.2, (r.y - y0) / dt) : r.vy;
+      const e = clamp(Math.log(Math.max(0.4, r.y) / 0.4) / Math.log((JOIN * R) / 0.4), 0, 1.3),
+        want = -mix(0.07, 1.12, Math.pow(e, 1.15));
+      r.pitch = r.in_ > 0 ? r.pitch + (want - r.pitch) * (1 - Math.exp(-dt * 3)) : want;
+      r.roll += (0.05 * Math.sin(r.a * 0.9) - r.roll) * (1 - Math.exp(-dt * 3));
+    } else {
+      /* in the trench the craft has weight: it is pulled toward the safe line, leans into the move and noses along its path */
+      const k = aim(r, r.D),
+        tx = LIVE[k][0],
+        ty = LIVE[k][1],
+        W = 4,
+        h = Math.min(dt, 0.05);
+      r.vx += (W * W * (tx - r.x0) - 2 * W * r.vx) * h;
+      r.x0 += r.vx * h;
+      r.vy += (W * W * (ty - r.y) - 2 * W * r.vy) * h;
+      r.y += r.vy * h;
+      r.roll += (-r.vx * 0.3 + 0.04 * Math.sin(r.a * 0.9) - r.roll) * (1 - Math.exp(-dt * 6));
+      r.yaw += (-r.vx * 0.085 - r.yaw) * (1 - Math.exp(-dt * 4));
+      const want = clamp((r.vy / speed) * 1.1, -0.5, 0.4) - 0.025 - 0.05 * clamp(r.y + 0.86, 0, 2);
+      r.pitch += (want - r.pitch) * (1 - Math.exp(-dt * 3.5));
+    }
+    /* the wingmen keep their own safe lines, further on; each pulls up and away once the last obstacle is behind it */
+    r.fleet.forEach((q, i) => {
+      const F = FORM[i],
+        z0 = r.ships > 0 ? mix(4, F[2], ease(r.ships)) : 9;
+      if (r.stage === 'end' && rem + z0 < 11.5) q.peel = (q.peel || 0) + dt;
+      const pl = q.peel || 0,
+        z = z0 - pl * pl * 2,
+        k = aim(r, r.D - z),
+        sp = k === 3 || k === 4 || k === 6 ? 0.25 : k ? 0.45 : 1,
+        W = 6.5,
+        h = Math.min(dt, 0.05);
+      const gx = LIVE[k][0] + F[0] * sp + 0.04 * Math.sin(r.a * 1.1 + F[3]),
+        gy = LIVE[k][1] + (k === 6 ? -0.04 : F[1] * sp + 0.03 * Math.sin(r.a * 1.4 + F[3]));
+      q.vx += (W * W * (gx - q.x) - 2 * W * q.vx) * h;
+      q.x += q.vx * h;
+      q.vy += (W * W * (gy - q.y) - 2 * W * q.vy) * h;
+      q.y += q.vy * h;
+      q.z = pl > 2.4 ? 9 : z;
+      q.roll =
+        -q.vx * 0.5 +
+        0.1 * Math.sin(r.a * 0.8 + F[3]) +
+        Math.min(1.1, pl) * (F[0] < 0 ? 0.9 : -0.9);
+      q.up = pl * pl * 2.6;
+      q.side = (F[0] < 0 ? -1 : 1) * pl * pl * 0.5;
+    });
+    /* the guns on the rim never fire faster than three a second */
+    let shot = false;
+    r.gun -= dt;
+    r.slots.forEach((s) => {
+      s.fl *= Math.exp(-dt / 0.12);
+    });
+    if (r.y < 3 && r.stage !== 'end' && r.gun <= 0) {
+      const c = r.slots.filter((s) => s.s + 5 - r.D > 9 && s.s + 5 - r.D < 40);
+      r.gun = 0.42 + 0.25 * rnd(r);
+      shot = true;
+      if (c.length) {
+        const s = c[Math.floor(rnd(r) * c.length)],
+          q = -(s.s + 5 - r.D),
+          from = [s.side * 1.05, 0.22, q + 0.4];
+        let to;
+        /* most strike the floor or a wall ahead of us; some pass close */
+        if (rnd(r) < 0.62 && r.y < 0) {
+          const z = -(2.5 + 6 * rnd(r));
+          to = rnd(r) < 0.5 ? [rnd(r) * 1.5 - 0.75, FLOOR, z] : [-s.side, -1.5 + 1.1 * rnd(r), z];
+        } else
+          to = [
+            clamp(r.x0 + (rnd(r) < 0.5 ? -1 : 1) * (0.22 + 0.3 * rnd(r)), -0.9, 0.9),
+            r.y + (rnd(r) - 0.35) * 0.5,
+            1,
+          ];
+        to[2] -= ((speed * len(sub(to, from))) / 34) * 0.8; // where that place will be when the bolt gets there
+        r.shots.push({ p: from, v: mul(norm(sub(to, from)), 34), c: 0, l: 1.5, w: 0.011 });
+        s.fl = 1;
+        flash(r, from, [0.25, 1, 0.4], 0.5, 0);
+      }
+    }
+    /* a wingman answers a gun now and then */
+    if (r.ships >= 1 && r.stage === 'trench' && shot && rnd(r) < 0.3) {
+      const q = r.fleet[0],
+        c = r.slots.filter((s) => s.s + 5 - r.D > 14 && s.s + 5 - r.D < 45)[0];
+      if (c) {
+        const from = [q.x, q.y, q.z - 0.15],
+          to = [c.side * 1.2, 0.15, -(c.s + 5 - r.D)],
+          d = len(sub(to, from));
+        r.shots.push({
+          p: from,
+          v: mul(norm(sub(to, from)), 46),
+          c: 1,
+          l: 1.1,
+          w: 0.008,
+          ttl: d / 46,
+        });
+      }
+    }
+    if (r.stage === 'end' && !r.torp && rem < 19) {
+      r.torp = true;
+      [-0.07, 0.07].forEach((x) =>
+        r.shots.push({
+          p: [r.x0 + x, r.y - 0.12, -0.6],
+          v: [0, 0, -26],
+          c: 3,
+          l: 0.22,
+          w: 0.016,
+          torp: 1,
+        }),
+      );
+    }
+    r.shots = r.shots.filter((s) => {
+      s.p = add(s.p, s.v, dt);
+      if (!s.torp) s.p[2] += speed * dt;
+      if (s.torp) {
+        const k = 1 - Math.exp(-dt * 4);
+        s.p[0] += (0 - s.p[0]) * k;
+        s.p[1] += (-0.86 - s.p[1]) * k;
+        if (-s.p[2] > rem + 0.2) {
+          if (!r.burn) {
+            r.hit = 1;
+            r.burn = 0.001;
+            flash(r, [0, -0.86, -rem + 0.3], [1, 0.6, 0.25], 3, 14);
+          }
+          return false;
+        }
+        return true;
+      }
+      if (s.ttl !== undefined) {
+        s.ttl -= dt;
+        if (s.ttl <= 0) {
+          flash(r, s.p, [1, 0.45, 0.2], 1.2, 3);
+          return false;
+        }
+        return true;
+      }
+      if (s.p[1] < FLOOR + 0.02 || (Math.abs(s.p[0]) > 0.985 && s.p[1] < 0)) {
+        if (s.p[2] < 1) {
+          s.p[0] = clamp(s.p[0], -0.98, 0.98);
+          s.p[1] = Math.max(s.p[1], FLOOR + 0.02);
+          flash(r, s.p, [0.25, 1, 0.4], 1.6, 4);
+        }
+        return false;
+      }
+      return s.p[2] < 3 && s.p[2] > -80;
+    });
+    r.fl.forEach((q) => {
+      q.a *= Math.exp(-dt / 0.16);
+    });
+    r.sp = r.sp.filter((q) => {
+      q.p = add(q.p, q.v, dt);
+      q.p[2] += speed * dt;
+      q.v[1] -= 2.5 * dt;
+      q.l -= dt;
+      return q.l > 0 && q.p[2] < 2;
+    });
+    if (r.burn > 0 && r.burn < 2.5 && r.sp.length < 14 && rnd(r) < dt * 14) {
+      const v = norm([rnd(r) - 0.5, rnd(r) - 0.5, 0.9]);
+      r.sp.push({ p: [0, -0.86, -rem + 0.2], v: mul(v, 3 + 5 * rnd(r)), l: 0.3 + 0.3 * rnd(r) });
+    }
+  }
+  /* the way back from over the station to where we were when it began, looking straight on: one curve that
+     starts at the speed we leave with and stops there, pushed aside from anything it would pass too close to */
+  const back = (r) => r.home.t;
+  const curve = (h, u) => {
+    const u2 = u * u,
+      u3 = u2 * u;
+    return add(
+      add(mul(h.a, 2 * u3 - 3 * u2 + 1), h.v, (u3 - 2 * u2 + u) * h.t),
+      h.b,
+      3 * u2 - 2 * u3 + (h.s || 0),
+    );
+  };
+  function home(w, r) {
+    const p = r.p,
+      a = add(p.pos, r.u, p.r * (1 + JOIN)),
+      c = local(r),
+      loc = (v) => add(add(mul(r.x, v[0]), r.u, v[1]), r.f, -v[2]);
+    const h = (r.home = {
+      a: a,
+      v: mul(r.u, r.vk * p.r),
+      b: r.from.p,
+      look: loc(c.look),
+      up: loc(c.up),
+      side: [0, 0, 0],
+      t: clamp((1.35 * len(sub(a, r.from.p))) / ((VTOP / R) * p.r), 9, 18),
+    });
+    const all = [{ pos: p.pos, r: p.r * 1.25 }].concat(
+      (w.bodies || []).map((b) => ({ pos: b.pos, r: b.r * 1.15 + 0.3 })),
+    );
+    for (let n = 0; n < 6; n++) {
+      let worst = null,
+        deep = 0;
+      for (let i = 1; i < 24; i++) {
+        const u = i / 24,
+          q = add(curve(h, u), h.side, Math.sin(Math.PI * u));
+        all.forEach((b) => {
+          const d = sub(q, b.pos),
+            e = b.r - len(d);
+          if (e > deep) {
+            deep = e;
+            worst = d;
+          }
+        });
+      }
+      if (!worst) break;
+      h.side = add(h.side, norm(worst), deep * 1.3 + 0.2);
+    }
+    /* where the port is on the station: it goes on burning */
+    const an = (r.end - r.D) / R;
+    r.port = norm(add(mul(r.u, Math.cos(an)), r.f, Math.sin(an)));
+  }
+  /* where the engine's own camera is while it is the one drawing */
+  function pose(w) {
+    const r = w.run,
+      p = r.p,
+      loc = (v) => add(add(mul(r.x, v[0]), r.u, v[1]), r.f, -v[2]);
+    if (r.stage === 'out') {
+      const h = r.home,
+        b = r.out,
+        BK = h.t,
+        u = clamp(b / BK, 0, 1),
+        late = Math.max(0, b - BK),
+        d = ease(late / 6);
+      let at = add(curve(h, u), h.side, Math.sin(Math.PI * u));
+      /* settled, a slow drift so the picture is never still */
+      at = add(
+        at,
+        [
+          0.1 * Math.sin(late * 0.08),
+          0.05 * Math.sin(late * 0.06),
+          -0.14 * (1 - Math.cos(late * 0.05)),
+        ],
+        d,
+      );
+      const to = norm(sub(p.pos, at)),
+        k1 = ease(b / 4),
+        k2 = ease((b - BK * 0.42) / (BK * 0.58));
+      let l = norm(add(mul(h.look, 1 - k1), to, k1));
+      l = norm(add(mul(l, 1 - k2), [0, 0, -1], k2));
+      const k3 = ease(b / 8),
+        o = turnOf(l, norm(add(mul(h.up, 1 - k3), [0, 1, 0], k3)));
+      o.p = at;
+      return o;
+    }
+    const e = ease(r.a / r.T),
+      at = add(add(p.pos, r.u, p.r * (1 + r.y / R)), r.off, 1 - e),
+      c = local(r),
+      l = loc(c.look),
+      u = loc(c.up);
+    /* first it is held in the middle of the picture, then we tip over to fly along it */
+    const to = norm(sub(p.pos, at)),
+      m = ease(r.a / 1.8),
+      aim_ = norm(add(mul(r.look, 1 - m), to, m));
+    const o = turnOf(norm(add(mul(aim_, 1 - e), l, e)), norm(add(mul(r.up, 1 - e), u, e)));
+    o.p = at;
+    return o;
+  }
+  /* while our globe fades out on the way back, its camera is the engine's: over the same spot, looking the same way */
+  function follow(w, r) {
+    const p = r.p,
+      o = pose(w),
+      v = sub(o.p, p.pos),
+      side = dot(v, r.x),
+      up = add(v, r.x, -side),
+      a = Math.atan2(dot(up, r.f), dot(up, r.u)),
+      u = r.u,
+      f = r.f,
+      c = axes(o),
+      to = (q) => [dot(q, r.x), dot(q, r.u), -dot(q, r.f)];
+    r.x0 = (side / p.r) * R;
+    r.y = (len(up) / p.r - 1) * R;
+    r.D += a * R;
+    r.u = add(mul(u, Math.cos(a)), f, Math.sin(a));
+    r.f = add(mul(f, Math.cos(a)), u, -Math.sin(a));
+    r.cam = { look: to(c.look), up: to(c.up) };
+  }
+  const local = (r) => r.cam || axes({ yaw: r.yaw, pitch: r.pitch, roll: r.roll });
+
+  /* draw it: false when the engine should draw the place by itself */
+  const A = new Float32Array(NB * 4),
+    B = new Float32Array(NB * 4);
+  let n = 0;
+  const put = (a, b, wd, k, g) => {
+    if (n < NB) {
+      A.set([a[0], a[1], a[2], wd], n * 4);
+      B.set([b[0], b[1], b[2], k + (g ? clamp(g, 0.02, 0.98) * 0.5 : 0)], n * 4);
+      n++;
+    }
+  };
+  /* the port still burning, over the engine's picture of the station, until it goes */
+  function scar(K, s, r) {
+    const w = s.world,
+      fx = w.fx,
+      gone = fx.over >= 0 && s.lt > fx.over + 1.5;
+    if (gone || !r.port) return false;
+    const gl = K.gl,
+      T = K.T(),
+      res = K.size(),
+      o = pose(w),
+      sw = s.sway || 0,
+      t = s.lt,
+      p = r.p;
+    const c = axes({
+      yaw: 0.022 * Math.sin(t * 0.11) * sw + o.yaw,
+      pitch: 0.013 * Math.sin(t * 0.083 + 1) * sw + o.pitch,
+      roll: 0.012 * Math.sin(t * 0.06) * sw + o.roll,
+    });
+    const cam = add(o.p, [0.05 * Math.sin(t * 0.09) * sw, 0.03 * Math.sin(t * 0.07) * sw, 0], 1),
+      rt = norm(cross(c.look, c.up)),
+      up = cross(rt, c.look);
+    const see = clamp(dot(r.port, norm(sub(cam, p.pos))) * 4 + 0.3, 0, 1),
+      on = ease((r.out - 0.6) / 1.2) * see;
+    if (on <= 0) return false;
+    K.place();
+    const tan = K.lens(1),
+      rel = (v) => sub(add(p.pos, v, p.r * 1.004), cam),
+      strain = fx.over >= 0 ? 1 + 2 * (s.lt - fx.over) : 1;
+    n = 0;
+    A.fill(0);
+    B.fill(0);
+    put(rel(r.port), rel(r.port), p.r * 0.016 * strain, 3, on * 0.9);
+    put(rel(r.port), rel(r.port), p.r * 0.05 * strain, 4, on * 0.3);
+    /* and the fire runs along the trench both ways from it */
+    for (let i = 0; i < 6; i++) {
+      const sg = i % 2 ? -1 : 1,
+        j = i >> 1,
+        a0 = sg * j * 0.07,
+        a1 = sg * (j + 1) * 0.07,
+        at = (a) => {
+          const dir = norm(add(mul(r.port, Math.cos(a)), cross(p.n, r.port), Math.sin(a)));
+          return rel(dir);
+        };
+      put(at(a0), at(a1), p.r * 0.006, 4, on * (0.5 - 0.14 * j) * Math.min(1.6, strain));
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.scene.f);
+    gl.viewport(0, 0, res[0], res[1]);
+    gl.disable(gl.DEPTH_TEST);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    const bs = new Float32Array([].concat(rt, up, mul(c.look, -1)));
+    if (
+      K.use(K.prog('bolts'), { uBasis: bs, uTan: tan, uRes: res, uCam: [0, 0, 0], uA: A, uB: B })
+    ) {
+      gl.bindVertexArray(K.empty);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+    }
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.disable(gl.BLEND);
+    return true;
+  }
+  function scene(K, s) {
+    const w = s.world,
+      r = w.run;
+    if (!r) return false;
+    /* the station stops turning, and the camera's idle sway dies away before we take over and comes back after */
+    if (!r.still) {
+      r.still = true;
+      r.p.phase += s.lt * r.p.spin;
+      r.p.spin = 0;
+    }
+    s.sway *=
+      r.stage === 'in' ? 1 - ease(r.a / r.T) : r.stage === 'out' ? ease((r.out - 0.8) / 2.5) : 0;
+    if (r.k <= 0) return r.stage === 'out' ? scar(K, s, r) : false;
+    const gl = K.gl,
+      T = K.T(),
+      res = K.size(),
+      W = res[0],
+      H = res[1],
+      prog = ['surface', 'trench', 'bolts'].map(K.prog);
+    if (r.k < 1) {
+      K.place();
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, T.scene.f);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, T.mix.f);
+      gl.blitFramebuffer(0, 0, W, H, 0, 0, W, H, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    }
+    /* the camera twice: turned the way the sky counts, and the way the trench does */
+    const c = local(r),
+      rt = norm(cross(c.look, c.up)),
+      up = cross(rt, c.look),
+      g = (v) => add(add(mul(r.x, v[0]), r.u, v[1]), r.f, -v[2]),
+      cols = (l) => {
+        const b = mul(l[2], -1);
+        return new Float32Array([].concat(l[0], l[1], b));
+      };
+    const mine = cols([rt, up, c.look]),
+      sky = cols([g(rt), g(up), g(c.look)]),
+      tan = K.lens(1 + 0.12 * clamp(1 - r.y / 30, 0, 1)),
+      px = (2 * tan[1]) / H,
+      low = clamp(1 - Math.log(Math.max(1, r.y) / 3) / Math.log(60), 0, 1),
+      sun = w.suns[0];
+    const L0 = K.key(w),
+      L1 = norm([dot(L0, r.x), dot(L0, r.u), -dot(L0, r.f)]),
+      L = norm(add(mul(L1, 1 - low), [0.8, 0.36, 0.3], low)),
+      light = sun.light.map((x) =>
+        mix(x, 0.62 * Math.max(sun.light[0], sun.light[1], sun.light[2]), low * 0.5),
+      );
+    const ms = K.msaa();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, ms ? ms.f : T.scene.f);
+    gl.viewport(0, 0, W, H);
+    gl.disable(gl.BLEND);
+    gl.depthMask(true);
+    gl.clearDepth(1);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    K.sky(sky, tan);
+    const V = {
+      uBasis: mine,
+      uTan: tan,
+      uRes: [W, H],
+      uCam: [r.x0, r.y, 0],
+      uL: L,
+      uSun: light,
+      uAmbC: w.amb,
+      uT: s.lt,
+      uD: r.D,
+      uPx: px,
+      uPulse: r.pulse,
+      uFog: 0.03 * clamp(1 - Math.log(Math.max(1, r.y)) / Math.log(40), 0, 1),
+      uBlur: r.y < 20 ? r.speed * 0.0016 : 0,
+      uEnd: r.end,
+      uBurn: r.burn,
+      uStar: 0.25 + 0.75 * low,
+    };
+    /* 1 where the engine's picture ends, 0 once all the detail is out: the biggest plates first, then ever smaller ones */
+    const far = clamp(Math.log(Math.max(1, r.y) / 45) / Math.log((r.j * R) / 45), 0, 1),
+      M = K.rot(r.p),
+      into = (v) => [
+        M[0] * v[0] + M[3] * v[1] + M[6] * v[2],
+        M[1] * v[0] + M[4] * v[1] + M[7] * v[2],
+        M[2] * v[0] + M[5] * v[1] + M[8] * v[2],
+      ];
+    V.uFar = far;
+    V.uGrow = Math.pow(300, far * far);
+    V.uSt = new Float32Array([].concat(into(r.x), into(r.u), into(mul(r.f, -1))));
+    V.uNoise = K.noise;
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    if (K.use(prog[0], V)) K.full();
+    if (r.y < 70) {
+      const ob = new Float32Array(SL * 4),
+        tu = new Float32Array(SL * 4),
+        sh = new Float32Array(12),
+        fl = new Float32Array(NL * 4),
+        fc = new Float32Array(NL * 3);
+      r.slots.forEach((q, i) => {
+        ob.set([q.s, q.k, q.id, 0], i * 4);
+        tu.set([q.s + 5, q.s + 5 < r.end - 6 ? q.side * 1.22 : 0, q.fl, 0], i * 4);
+      });
+      const fly = r.fleet.map((q) => [q.x + (q.side || 0), q.y + (q.up || 0), q.z, q.roll]);
+      fly.forEach((q, i) => sh.set(q, i * 4));
+      r.fl.forEach((q, i) => {
+        fl.set([q.x, q.y, -(q.s - r.D), q.a], i * 4);
+        fc.set(q.c, i * 3);
+      });
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
+      if (
+        K.use(
+          prog[1],
+          Object.assign(
+            {
+              uOb: ob,
+              uTu: tu,
+              uShip: sh,
+              uHit: r.hit,
+              uFl: fl,
+              uFc: fc,
+              uNear: clamp((70 - r.y) / 44, 0, 1),
+            },
+            V,
+          ),
+        )
+      ) {
+        gl.bindVertexArray(K.empty);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, COUNT);
+      }
+      gl.depthMask(false);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      A.fill(0);
+      B.fill(0);
+      n = 0;
+      if (r.ships > 0)
+        fly.forEach((q) => {
+          if (q[2] < 2)
+            [-0.05, 0.05].forEach((x) => {
+              const a = [q[0] + x * Math.cos(q[3]), q[1] + 0.006 + x * Math.sin(q[3]), q[2] + 0.16];
+              put(a, add(a, [0, 0, 0.2], 1), 0.0055, 2);
+            });
+        });
+      r.shots.forEach((q) => put(q.p, sub(q.p, mul(norm(q.v), q.l)), q.w, q.c));
+      r.fl.forEach((q) => {
+        if (q.a > 0.03) {
+          const p = [q.x, q.y, -(q.s - r.D)];
+          put(p, p, 0.03 + 0.05 * Math.min(1, q.a), q.c[1] > 0.9 ? 0 : 3, Math.min(1, q.a));
+        }
+      });
+      r.sp.forEach((q) => put(q.p, sub(q.p, mul(q.v, 0.05)), 0.005, 4, Math.min(1, q.l * 4)));
+      if (r.burn > 0) {
+        const z = -(r.end - r.D),
+          b = Math.min(1, r.burn);
+        put([0, -0.86, z + 0.1], [0, -0.86, z + 0.1 + 1.6 * b], 0.1 + 0.1 * b, 4, 0.9);
+        put([0, -0.86, z + 0.2], [0, -0.8, z + 0.2], 0.5 * r.hit + 0.22 * b, 3);
+      }
+      if (n && K.use(prog[2], Object.assign({ uA: A, uB: B }, V))) {
+        gl.bindVertexArray(K.empty);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+      }
+      gl.disable(gl.DEPTH_TEST);
+    }
+    if (ms) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, ms.f);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, T.scene.f);
+      gl.blitFramebuffer(0, 0, W, H, 0, 0, W, H, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.scene.f);
+    if (r.k < 1) {
+      const k = 1 - ease(r.k);
+      gl.blendColor(k, k, k, k);
+      gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
+      if (K.use(K.copy, { uTex: T.mix.t, uRes: [W, H] })) K.full();
+    }
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(true);
+    return true;
+  }
+  window.WARPRUN = { start, step, pose, scene };
+})();

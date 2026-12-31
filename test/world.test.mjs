@@ -14,6 +14,7 @@ const { WORLDGEN } = await load('world.mjs');
 const { WARPS, TRANSITIONS } = await load('warps.mjs');
 const { WARP_OBJECTS } = await load('objects.mjs');
 const { WARP_SHADERS } = await load('shaders.mjs');
+const { WARPRUN } = await load('trench.mjs');
 const { WarpEngine } = await load('engine.mjs');
 test.after(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -56,7 +57,7 @@ test('every set piece a destination places has a program', () => {
 });
 
 test('the taps have something to set off', () => {
-  for (const id of ['laser', 'blast', 'sparks'])
+  for (const id of ['laser', 'blast', 'sparks', 'surface', 'trench', 'bolts'])
     assert.ok(WARP_OBJECTS[id], 'the battle station has no ' + id);
   assert.ok(WARP_OBJECTS.sparks.vs, 'the sparks need a vertex shader of their own');
   for (let seed = 1; seed <= 40; seed++) {
@@ -111,4 +112,90 @@ test('the warp-drive licence is in a comment that minifiers keep', () => {
     exportAll()['shaders.mjs'],
     /\/\*! [^]*?github\.com\/ckorhonen\/warp-drive[^]*?Permission is hereby granted/,
   );
+});
+
+/** A whole trench run without a picture, dt seconds a step: calls look after every step until the station is set to blow. */
+function flyTrench(seed, dt, look) {
+  const world = WORLDGEN.generate(seed * 7919, 'battle'),
+    station = world.props.find((p) => p.id === 'battle');
+  world.fx = { fire: -1e9, over: -1, until: 0 };
+  WARPRUN.start(world, station, { p: [0, 0, -0.1], yaw: 0, pitch: 0, roll: 0 }, seed);
+  let t = 8;
+  while (world.fx.over < 0 && t < 160) {
+    t += dt;
+    WARPRUN.step(world, dt, t);
+    look(world.run, WARPRUN.pose(world), t);
+  }
+  return { world, seconds: t - 8 };
+}
+
+test('the trench run gets through, whatever the frame rate, and ends where it began', () => {
+  for (const dt of [1 / 60, 1 / 20, 1 / 10])
+    for (let seed = 1; seed <= 25; seed++) {
+      const name = 'seed ' + seed + ' at ' + Math.round(1 / dt) + ' fps';
+      const stages = new Set();
+      let last;
+      const { world, seconds } = flyTrench(seed, dt, (run, pose) => {
+        stages.add(run.stage);
+        last = pose;
+        assert.ok(
+          [...pose.p, pose.yaw, pose.pitch, pose.roll].every(Number.isFinite),
+          name + ': the camera is lost',
+        );
+      });
+      assert.deepEqual([...stages], ['in', 'trench', 'end', 'out'], name);
+      assert.ok(world.fx.over >= 0 && seconds > 50 && seconds < 110, name + ': took ' + seconds);
+      assert.ok(Math.hypot(last.p[0], last.p[1], last.p[2] + 0.1) < 0.3, name + ': ends elsewhere');
+      assert.ok(Math.abs(last.yaw) + Math.abs(last.pitch) < 1e-6, name + ': looks elsewhere');
+    }
+});
+
+test('nobody flies into anything in the trench', () => {
+  /* how far x, y is inside the free space of each kind of obstacle, and half its length */
+  const room = {
+    1: (x, y) => Math.min(-0.565 - y, y + 1.36),
+    2: (x, y) => Math.min(y + 0.97, 0.78 - Math.abs(x)),
+    3: (x) => x,
+    4: (x) => -x,
+    5: (x, y) => {
+      let m = 9;
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        m = Math.min(m, 0.58 - ((y + 0.86) * Math.cos(a) - x * Math.sin(a)));
+      }
+      return m;
+    },
+    6: (x, y) => Math.min(y + 1.18, -0.63 - y, 0.68 - Math.abs(x)),
+  };
+  const half = { 1: 0.22, 2: 0.34, 3: 0.32, 4: 0.32, 5: 0.11, 6: 0.22 };
+  for (const dt of [1 / 60, 1 / 20, 1 / 10])
+    for (let seed = 1; seed <= 25; seed++)
+      flyTrench(seed, dt, (run) => {
+        if (run.stage === 'out') return;
+        const craft = [['the camera', run.x0, run.y, run.D, 0]];
+        if (run.ships > 0)
+          run.fleet.forEach((f, i) => {
+            if (f.z < 2)
+              craft.push([
+                'wingman ' + i,
+                f.x + (f.side || 0),
+                f.y + (f.up || 0),
+                run.D - f.z,
+                0.13,
+              ]);
+          });
+        for (const [who, x, y, s, wide] of craft) {
+          const where = who + ', seed ' + seed + ', step ' + dt.toFixed(3);
+          const rem = run.end - s;
+          assert.ok(!(rem < 0.8 && rem > -1 && y < 0.12), where + ': hit the end wall');
+          if (y > 0) continue;
+          assert.ok(Math.abs(x) < 0.84 && y > -1.36, where + ': hit the trench itself');
+          for (const o of run.slots)
+            if (o.k && Math.abs(o.s - s) < half[o.k] + 0.12)
+              assert.ok(
+                Math.min(room[o.k](x - wide, y), room[o.k](x + wide, y)) > 0.03,
+                where + ': hit an obstacle of kind ' + o.k,
+              );
+        }
+      });
 });
