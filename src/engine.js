@@ -1863,7 +1863,7 @@
         t = st.since,
         fx = w.fx,
         still = t >= fx.at + (fx.open ? OPENS : SHUTS);
-      /* on a run nothing answers, so the page brings its bar up */
+      /* on a run nothing answers, so the page brings its button back; Engage and Space leave the run */
       if (w.run && fx.over < 0) return w.run.a < TWICE;
       let best = null,
         at = 1e9;
