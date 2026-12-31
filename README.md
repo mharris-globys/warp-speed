@@ -6,7 +6,7 @@ First-person flight through generated space scenes, with a different warp effect
 
 ## What it does
 
-- 16 warp effects, 7 transitions that each run both into and out of warp, and 41 kinds of destination. Every destination is generated from a seed, so two visits to the same kind of place differ.
+- 17 warp effects, 7 transitions that each run both into and out of warp, and 41 kinds of destination. Every destination is generated from a seed, so two visits to the same kind of place differ.
 - The next place is built while the warp is on screen, so arriving costs texture reads instead of noise.
 - On Auto quality the render resolution starts at 1080p, climbs toward the screen's own (up to 5.8 megapixels) while there is room, and drops as far as 40% of 1080p to hold 60 fps.
 - With the system's reduced motion setting on, there is no flight: scenes are still and cross-fade.

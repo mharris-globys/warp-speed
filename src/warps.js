@@ -124,6 +124,39 @@ void main(){vec2 p=((gl_FragCoord.xy/uRes)*2.-1.)*vec2(uRes.x/uRes.y,1.)-uFocus;
     },
 
     {
+      id: 'spectrum',
+      name: 'Spectrum',
+      after: 'light through a prism',
+      hue: 0,
+      trail: T(3, 320, 0.3, 0.8, 0.003, 1.0, { inner: 0.15 }),
+      tint: [0.86, 0.9, 1],
+      enter: ['prism'],
+      exit: ['prism', 'dissolve'],
+      src: `float p7(float a){float b=a*a;return b*b*b*a;}
+  vec3 warp(vec2 p){float r=length(p),lr=log(r+.03);vec2 d=p/max(r,1e-3),n=vec2(-d.y,d.x);vec4 s=fract(uSeed*vec4(.618,.377,1.13,.83));
+  /* the way flown. It keeps the entrance's pace while that lasts; after it some jumps gather speed, by up to 40 % */
+  float x=uT-uSeed,y=clamp(x-2.4,0.,9.4),go=uT+s.z*.04*(y*y*.5+9.4*max(x-11.8,0.)),v=lr-go*1.3,fan=mix(.17,.32,s.y),k=d.x+d.y;
+  /* the middling streaks are the light trails of the prism smear in FS_MIX, lane for lane, so the way in runs on into the warp.
+     Red, green and blue are read one after the other along the streak: where they overlap it is white, and its ends fan out.
+     The noise repeats, so opposite each other, close to straight up, down and sideways, the same streak would show twice.
+     k moves the two apart, slowly */
+  float st=smoothstep(.27,.73,texture(uNoise,vec3(d*3.6,.31)).a),w=texture(uNoise,vec3(d*4.18+.3,v*.18+.2+fan*.18+k*.35)).a*.62-.08;vec3 m,b;
+  for(int i=0;i<3;i++)m[i]=p7(clamp(texture(uNoise,vec3(d*2.2,(v+fan*float(i))*.30+.2+y*k*.025)).g*.75+w,0.,1.3));
+  /* wide soft ones, near us: their colours lie side by side as well */
+  vec3 q=vec3(d*.9+s.xz,lr*.15-go*.16);b.r=texture(uNoise,q-vec3(n*.09,0.)).r;b.b=texture(uNoise,q+vec3(n*.09,fan*.6)).r;b.g=.5*(b.r+b.b)+.03;
+  b*=1.25;b*=b;b*=b;b*=b;b=max(mix(vec3(dot(b,vec3(.33))),b,1.7),0.);b/=1.+.9*max(b.r,max(b.g,b.b));
+  /* and hair-thin ones, far off and slower */
+  float f=texture(uNoise,vec3(d*7.+s.yw,lr*.13-go*.10)).g*1.2;f*=f;f*=f*f*f*f;
+  vec3 h=.5+.5*cos(TAU*(vec3(0.,.33,.67)+r*.7+st*.35-1.5-(x-2.4)*.08));
+  vec3 c=(m*mix(.92,1.2,s.w)+b*mix(.25,1.1,s.x)+f*.6)*mix(vec3(1.),h*(.25+1.5*st)*1.4,.62)*(.82+.22*cos(TAU*(vec3(0.,.33,.67)+s.w)));
+  c=c*mat3(1.,.06,.15, .06,.93,.05, .01,.12,1.);
+  /* the eye takes most of its light from green. Levelling that out lets a streak change colour as it passes without flashing */
+  c*=mix(1.,dot(c,vec3(.33))/(dot(c,vec3(.21,.72,.07))+1e-4),.3)*smoothstep(.02,.5,r)*(.62+.35*r);
+  float l=max(c.r,max(c.g,c.b));c=mix(c,vec3(l),.6*smoothstep(1.2,3.6,l));
+  return c+vec3(.74,.82,1.)*(exp(-r*19.)*1.6+exp(-r*4.5)*.10);}`,
+    },
+
+    {
       id: 'ribbons',
       flight: 'both',
       name: 'Pastel ribbons',
