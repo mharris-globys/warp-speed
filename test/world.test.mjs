@@ -57,7 +57,7 @@ test('every set piece a destination places has a program', () => {
 });
 
 test('the taps have something to set off', () => {
-  for (const id of ['laser', 'blast', 'sparks', 'surface', 'trench', 'bolts'])
+  for (const id of ['laser', 'blast', 'sparks', 'surface', 'trench', 'bolts', 'ember'])
     assert.ok(WARP_OBJECTS[id], 'the battle station has no ' + id);
   assert.ok(WARP_OBJECTS.sparks.vs, 'the sparks need a vertex shader of their own');
   for (let seed = 1; seed <= 40; seed++) {
@@ -114,14 +114,17 @@ test('the warp-drive licence is in a comment that minifiers keep', () => {
   );
 });
 
-/** A whole trench run without a picture, dt seconds a step: calls look after every step until the station is set to blow. */
+/** Seconds between the overload and the station blowing up: OVER in engine.js. */
+const BLOW = 1.4;
+
+/** A whole trench run without a picture, dt seconds a step: calls look after every step until the station blows up. */
 function flyTrench(seed, dt, look) {
   const world = WORLDGEN.generate(seed * 7919, 'battle'),
     station = world.props.find((p) => p.id === 'battle');
   world.fx = { fire: -1e9, over: -1, until: 0 };
   WARPRUN.start(world, station, { p: [0, 0, -0.1], yaw: 0, pitch: 0, roll: 0 }, seed);
   let t = 8;
-  while (world.fx.over < 0 && t < 160) {
+  while ((world.fx.over < 0 || t < world.fx.over + BLOW) && t < 160) {
     t += dt;
     WARPRUN.step(world, dt, t);
     look(world.run, WARPRUN.pose(world), t);
@@ -148,6 +151,43 @@ test('the trench run gets through, whatever the frame rate, and ends where it be
       assert.ok(Math.hypot(last.p[0], last.p[1], last.p[2] + 0.1) < 0.3, name + ': ends elsewhere');
       assert.ok(Math.abs(last.yaw) + Math.abs(last.pitch) < 1e-6, name + ': looks elsewhere');
     }
+});
+
+test('the weapon charges on the way back, and the station blows up as the camera comes to rest', () => {
+  for (let seed = 1; seed <= 25; seed++) {
+    const at = [];
+    let fire = null;
+    const { world } = flyTrench(seed, 1 / 60, (run, pose, t) => {
+      if (fire === null && run.fired) fire = t;
+      if (run.stage === 'out') at.push([t, ...pose.p]);
+    });
+    const speed = (i) =>
+      Math.hypot(...[1, 2, 3].map((k) => at[i][k] - at[i - 1][k])) / (at[i][0] - at[i - 1][0]);
+    const top = Math.max(...at.slice(1).map((_, i) => speed(i + 1)));
+    const lit = at.findIndex((q) => q[0] >= fire);
+    assert.ok(world.fx.over - fire > 3.2, 'seed ' + seed + ': the beam never stands');
+    assert.ok(speed(lit) > 0.1 * top, 'seed ' + seed + ': charges with the camera at rest');
+    assert.ok(speed(at.length - 1) < 0.05 * top, 'seed ' + seed + ': blows up in full flight');
+  }
+});
+
+test('the wingmen fly smoothly', () => {
+  const dt = 1 / 60;
+  for (let seed = 1; seed <= 25; seed++) {
+    const was = [[], [], []];
+    flyTrench(seed, dt, (run) => {
+      if (run.stage !== 'trench' && run.stage !== 'end') return;
+      run.fleet.forEach((f, i) => {
+        const w = was[i];
+        if (f.z > 2) w.length = 0;
+        else w.push([f.x + (f.side || 0), f.y + (f.up || 0)]);
+        if (w.length < 3) return;
+        const [a, b, c] = w.slice(-3);
+        const pull = Math.hypot(a[0] - 2 * b[0] + c[0], a[1] - 2 * b[1] + c[1]) / (dt * dt);
+        assert.ok(pull < 8, 'wingman ' + i + ', seed ' + seed + ': jerks, ' + pull);
+      });
+    });
+  }
 });
 
 test('nobody flies into anything in the trench', () => {

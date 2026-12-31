@@ -176,7 +176,7 @@
     P.flare = prog('flare', S.VS_FLARE, S.FS_FLARE);
 
     /* the trench run's own programs, see trench.js */
-    const RUN = ['surface', 'trench', 'bolts'];
+    const RUN = ['surface', 'trench', 'bolts', 'ember'];
     /* set pieces compile the first time a destination needs one; the warp holds until it is ready */
     const propP = {},
       propProg = (id) =>
@@ -1829,8 +1829,9 @@
     const busy = () => !cfg.reduce && st.since < st.world.fx.until;
     function engage() {
       if (st.phase === 'loc') {
-        /* a trench run is too long to wait for, and there is no way to jump from inside a trench: dip to black, then warp */
-        if (st.world.run && st.world.fx.over < 0) go('fadeOut');
+        /* a trench run is too long to wait for, and there is no way to jump from inside a trench, nor while the flight back still
+           moves the camera: dip to black, then warp */
+        if (st.world.run && !st.world.run.rest) go('fadeOut');
         else if (busy() && st.world.fx.over < 0) st.leave = true;
         else if (cfg.reduce) go('fadeOut');
         else {
@@ -1864,7 +1865,7 @@
         fx = w.fx,
         still = t >= fx.at + (fx.open ? OPENS : SHUTS);
       /* on a run nothing answers, so the page brings its button back; Engage and Space leave the run */
-      if (w.run && fx.over < 0) return w.run.a < TWICE;
+      if (w.run && !w.run.rest) return w.run.a < TWICE;
       let best = null,
         at = 1e9;
       for (const o of [...w.bodies, ...w.props]) {
