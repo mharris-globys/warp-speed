@@ -114,6 +114,120 @@ test('the warp-drive licence is in a comment that minifiers keep', () => {
   );
 });
 
+/** Flies one jump's plan without a picture, as the director does. look gets the state after every step. */
+function flyPlan(warp, cfg, seed, { dt = 1 / 60, dur = 7, exit = 2 } = {}, look = () => {}) {
+  const st = WarpEngine.planFlight(warp, { warpDur: 7, ...cfg }, WORLDGEN.rng(seed));
+  st.wt = 0;
+  for (const [phase, seconds] of [
+    ['enter', 2.4],
+    ['warp', dur],
+    ['exit', exit],
+  ])
+    for (st.phase = phase, st.t = 0; st.t < seconds;) {
+      st.t += dt;
+      WarpEngine.flyOn(st, dt);
+      look(st, phase);
+    }
+  return st;
+}
+const BOTH = { flight: 'both' };
+
+test('speed and twist are chosen apart: all six combinations', () => {
+  for (const speed of ['steady', 'build'])
+    for (const twist of ['none', 'steady', 'grow'])
+      for (let seed = 1; seed <= 20; seed++) {
+        const st = flyPlan(BOTH, { speed, twist }, seed),
+          name = speed + ' ' + twist + ' ' + seed;
+        assert.deepEqual(st.style, { speed, twist }, name);
+        assert.equal(st.fl.v > st.v0, speed === 'build', name);
+        assert.equal(st.fl.tw !== 0, twist !== 'none', name);
+        if (twist === 'grow')
+          assert.ok(Math.abs(st.fl.tw) > 2.1, name + ': no tighter than steady');
+      }
+});
+
+test('a twist never turns back: twist, roll, tunnel and vortex keep one sign', () => {
+  for (const twist of ['steady', 'grow']) {
+    const signs = new Set();
+    for (const dt of [1 / 60, 1 / 12])
+      for (const dur of [0.5, 3, 7, 40])
+        for (let seed = 1; seed <= 20; seed++) {
+          let tw = 0,
+            roll = 0;
+          const st = flyPlan(BOTH, { twist }, seed, { dt, dur }, ({ fl, spin }) => {
+            assert.ok(fl.tw * spin >= tw && fl.roll * spin >= roll, twist + ' turns back');
+            assert.equal(fl.hand, spin);
+            tw = fl.tw * spin;
+            roll = fl.roll * spin;
+          });
+          signs.add(st.spin);
+          assert.ok(tw <= WarpEngine.WOUND, 'past the limit: ' + tw);
+        }
+    assert.equal(signs.size, 2, 'both ways round');
+  }
+});
+
+test('a growing twist winds at one rate, without a jerk, over as long as the warp lasts', () => {
+  for (const warpDur of [7, 20])
+    for (let seed = 1; seed <= 20; seed++) {
+      const at = [];
+      const st = flyPlan(
+        BOTH,
+        { twist: 'grow', warpDur },
+        seed,
+        { dur: warpDur },
+        ({ fl }, phase) => {
+          if (phase === 'warp') at.push(Math.abs(fl.tw));
+        },
+      );
+      const rate = at.map((x, i) => (x - (at[i - 1] || 0)) * 60),
+        full = Math.abs(st.twS);
+      assert.ok(Math.abs(at.at(-1) - Math.abs(st.twA)) < 0.05, 'reaches ' + at.at(-1));
+      for (const r of rate.slice(60, -1)) assert.ok(Math.abs(r - full) < 1e-6, 'rate ' + r);
+      for (let i = 1; i < rate.length; i++)
+        assert.ok(Math.abs(rate[i] - rate[i - 1]) <= full / 50, 'a jerk');
+    }
+});
+
+test('chance: a third of the jumps twist, half of those ever tighter, half of all build speed', () => {
+  const R = WORLDGEN.rng(7),
+    n = { none: 0, steady: 0, grow: 0, build: 0 };
+  for (let i = 0; i < 6000; i++) {
+    const { style } = WarpEngine.planFlight(
+      BOTH,
+      { warpDur: 7, speed: 'random', twist: 'random' },
+      R,
+    );
+    n[style.twist]++;
+    if (style.speed === 'build') n.build++;
+  }
+  for (const [k, share] of Object.entries({ none: 0.68, steady: 0.16, grow: 0.16, build: 0.5 }))
+    assert.ok(Math.abs(n[k] / 6000 - share) < 0.03, k + ' ' + n[k] / 6000);
+});
+
+test('a warp only flies the way it can', () => {
+  const ask = { speed: 'build', twist: 'grow' };
+  assert.deepEqual(flyPlan({ flight: 'speed' }, ask, 1).style, { speed: 'build', twist: 'none' });
+  const fixed = flyPlan({}, ask, 1);
+  assert.deepEqual(fixed.style, { speed: 'steady', twist: 'none' });
+  assert.equal(fixed.fl.v, 1);
+});
+
+test('the old single flight setting still works', () => {
+  for (const [flight, speed, twist] of [
+    ['steady', 'steady', 'none'],
+    ['build', 'build', 'none'],
+    ['twist', 'steady', 'steady'],
+    ['both', 'build', 'steady'],
+  ]) {
+    const st = flyPlan(BOTH, { flight, speed: 'random', twist: 'random' }, 3);
+    assert.deepEqual(st.style, { speed, twist });
+    assert.equal(st.flight, flight);
+  }
+  const { style } = flyPlan(BOTH, { flight: 'random', speed: 'build', twist: 'grow' }, 3);
+  assert.deepEqual(style, { speed: 'build', twist: 'grow' });
+});
+
 /** A whole trench run without a picture, dt seconds a step: calls look after every step until the station is set to blow. */
 function flyTrench(seed, dt, look) {
   const world = WORLDGEN.generate(seed * 7919, 'battle'),
