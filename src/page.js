@@ -71,9 +71,8 @@
       if (p === 'warp' || p === 'enter') {
         warping = [
           s.warp.name +
-            ({ twist: ', twisting', build: ', building speed', both: ', twisting, building speed' }[
-              s.flight
-            ] || ''),
+            { none: '', steady: ', twisting', grow: ', twist tightening' }[s.style.twist] +
+            (s.style.speed === 'build' ? ', building speed' : ''),
           'after ' + s.warp.after,
         ];
         say();
@@ -100,7 +99,7 @@
   ).observe($('dock'));
   const rm = matchMedia('(prefers-reduced-motion:reduce)').matches;
   const apply = () => {
-    for (const k of ['warp', 'enter', 'exit', 'flight', 'kind']) E.cfg[k] = $(k).value;
+    for (const k of ['warp', 'enter', 'exit', 'speed', 'twist', 'kind']) E.cfg[k] = $(k).value;
     E.cfg.hold = +$('hold').value;
   };
   /* Reduce flashing: scenes that flash go into their calm form at once. Reduced motion always has it, so the box is then ticked
@@ -124,7 +123,7 @@
     if (s.phase === 'enter' || s.phase === 'exit') s.phase = 'loc';
   };
   motion(rm);
-  for (const k of ['warp', 'enter', 'exit', 'flight', 'kind', 'hold'])
+  for (const k of ['warp', 'enter', 'exit', 'speed', 'twist', 'kind', 'hold'])
     $(k).addEventListener('change', apply);
   $('qual').addEventListener('change', () => E.setQuality($('qual').value));
   $('dock').addEventListener('submit', (e) => {
@@ -222,7 +221,7 @@
     }
   }, 400);
   /* the choices are kept in this browser only. A stored value that no longer exists is ignored */
-  const ids = ['warp', 'enter', 'exit', 'kind', 'hold', 'qual', 'flight'],
+  const ids = ['warp', 'enter', 'exit', 'kind', 'hold', 'qual', 'speed', 'twist'],
     checks = ['tw', 'tl'],
     KEY = 'warp-speed';
   const titles = () => {
@@ -232,6 +231,9 @@
   for (const k of checks) $(k).addEventListener('change', titles);
   try {
     const v = JSON.parse(localStorage.getItem(KEY) || '{}');
+    /* speed and twist were one list, called flight */
+    const old = WarpEngine.OLD_FLIGHT[v.flight];
+    if (old && !v.speed && !v.twist) [v.speed, v.twist] = old;
     for (const k of ids) if ([...$(k).options].some((o) => o.value === v[k])) $(k).value = v[k];
     for (const k of checks) if (typeof v[k] === 'boolean') $(k).checked = v[k];
     if (typeof v.rf === 'boolean') calm = v.rf;

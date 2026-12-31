@@ -592,7 +592,8 @@ void main(){vec2 u=gl_FragCoord.xy/uRes;vec2 asp=vec2(uRes.x/uRes.y,1.);gAsp=asp
     /* the pull: the outgoing picture is drawn out of the eye and past us, hardest at the centre; the incoming one wells up
        from a point in the eye and settles. Leaving a still scene it starts from rest, leaving a warp it is already moving */
     float rn=r/rmax,po=uInv>.5?e*(.30+.45*e+.25*e*e):e*e*(.60+.40*e),pi_=y*y*(.35+.65*y);float zmo=exp(-3.8*po)*pow(rn+.02,1.6*po),zmi=exp(2.8*pi_)*pow(rn+.02,-.70*pi_);
-    vec2 ko=mat2(co,no,-no,co)*q*zmo,ki=mat2(ci,ni,-ni,ci)*qa*zmi;
+    /* out of a corkscrew the pull runs along the spirals, not straight out: across them it would look like turning back */
+    float kr=uTw.x*uInv;vec2 qo=kr==0.?q*zmo:rt(q,kr*(log(4.*r+1.)-log(4.*r*zmo+1.)))*zmo;vec2 ko=mat2(co,no,-no,co)*qo,ki=mat2(ci,ni,-ni,ci)*qa*zmi;
     float sa=an+A+uSpin*(wd+uTw.y)*uInv;
     vec2 sd=vec2(cos(sa),sin(sa));float s2=smoothstep(.24,.76,texture(uNoise,vec3(sd*3.4,.52)).a*.6+texture(uNoise,vec3(sd*1.5,.12)).g*.4);
     float n=texture(uNoise,vec3(sd*.7,r*.5-uT*.25)).r,arms=.5+.5*sin(sa*3.+n*3.);float d=r-R*(.72+.35*arms*n+.25*n+(s2-.5)*.30);

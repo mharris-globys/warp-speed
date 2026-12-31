@@ -6,7 +6,7 @@ First-person flight through generated space scenes, with a different warp effect
 
 ## What it does
 
-- 16 warp effects, 7 transitions that each run both into and out of warp, and 41 kinds of destination. Every destination is generated from a seed, so two visits to the same kind of place differ.
+- 17 warp effects, 7 transitions that each run both into and out of warp, and 41 kinds of destination. Every destination is generated from a seed, so two visits to the same kind of place differ.
 - The next place is built while the warp is on screen, so arriving costs texture reads instead of noise.
 - On Auto quality the render resolution starts at 1080p, climbs toward the screen's own (up to 5.8 megapixels) while there is room, and drops as far as 40% of 1080p to hold 60 fps.
 - With the system's reduced motion setting on, there is no flight: scenes are still and cross-fade.
@@ -20,7 +20,7 @@ First-person flight through generated space scenes, with a different warp effect
 | f | Full screen on or off |
 | t | Show or hide timings |
 | Click or tap the scene | A few places answer |
-| c, or the button at the upper right | Open or close the controls: warp, way in, way out, flight, destination, time at each stop, quality, whether warps and locations are titled, and reduced flashing |
+| c, or the button at the upper right | Open or close the controls: warp, way in, way out, speed, twist, destination, time at each stop, quality, whether warps and locations are titled, and reduced flashing |
 | Escape | Close the controls |
 
 Safari on iPhone gives full screen to video only, so the button is hidden there. Added to the Home Screen from a served copy, the page opens without the browser's bars.
@@ -39,7 +39,7 @@ The controls start closed. The buttons at the upper right fade after 4.5 seconds
 | `src/engine.js` | Renderer, director, resolution control |
 | `src/page.js`, `page.css` | The page around it |
 
-Two rules to keep when changing effects: we fly forward, so everything grows outward from the centre, and no patch of screen may flash faster than 3 times a second.
+Two rules to keep when changing effects: we fly forward, so everything grows outward from the centre, and no patch of screen may flash faster than 3 times a second while **Reduce flashing** is on.
 
 ## Checks
 
