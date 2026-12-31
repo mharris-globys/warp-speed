@@ -103,8 +103,21 @@
     for (const k of ['warp', 'enter', 'exit', 'flight', 'kind']) E.cfg[k] = $(k).value;
     E.cfg.hold = +$('hold').value;
   };
+  /* Reduce flashing: scenes that flash go into their calm form at once. Reduced motion always has it, so the box is then ticked
+     and locked, and afterwards it is as it was */
+  let calm = E.cfg.calm;
+  const flashing = () => {
+    E.cfg.calm = calm;
+    $('rf').checked = calm || E.cfg.reduce;
+    $('rf').disabled = E.cfg.reduce;
+  };
+  $('rf').addEventListener('change', () => {
+    calm = $('rf').checked;
+    flashing();
+  });
   const motion = (v) => {
     E.cfg.reduce = v;
+    flashing();
     if (v) E.land();
     $('tm').setAttribute('aria-pressed', v);
     const s = E.st;
@@ -221,9 +234,11 @@
     const v = JSON.parse(localStorage.getItem(KEY) || '{}');
     for (const k of ids) if ([...$(k).options].some((o) => o.value === v[k])) $(k).value = v[k];
     for (const k of checks) if (typeof v[k] === 'boolean') $(k).checked = v[k];
+    if (typeof v.rf === 'boolean') calm = v.rf;
   } catch {}
   titles();
-  for (const k of [...ids, ...checks])
+  flashing();
+  for (const k of [...ids, ...checks, 'rf'])
     $(k).addEventListener('change', () => {
       try {
         localStorage.setItem(
@@ -231,6 +246,7 @@
           JSON.stringify({
             ...Object.fromEntries(ids.map((k) => [k, $(k).value])),
             ...Object.fromEntries(checks.map((k) => [k, $(k).checked])),
+            rf: calm,
           }),
         );
       } catch {}

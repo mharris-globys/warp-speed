@@ -118,7 +118,7 @@ test('the warp-drive licence is in a comment that minifiers keep', () => {
 const BLOW = 1.4;
 
 /** A whole trench run without a picture, dt seconds a step: calls look after every step until the station blows up. */
-function flyTrench(seed, dt, look) {
+function flyTrench(seed, dt, look, calm) {
   const world = WORLDGEN.generate(seed * 7919, 'battle'),
     station = world.props.find((p) => p.id === 'battle');
   world.fx = { fire: -1e9, over: -1, until: 0 };
@@ -126,7 +126,7 @@ function flyTrench(seed, dt, look) {
   let t = 8;
   while ((world.fx.over < 0 || t < world.fx.over + BLOW) && t < 160) {
     t += dt;
-    WARPRUN.step(world, dt, t);
+    WARPRUN.step(world, dt, t, calm);
     look(world.run, WARPRUN.pose(world), t);
   }
   return { world, seconds: t - 8 };
@@ -187,6 +187,31 @@ test('the wingmen fly smoothly', () => {
         assert.ok(pull < 8, 'wingman ' + i + ', seed ' + seed + ': jerks, ' + pull);
       });
     });
+  }
+});
+
+test('reduced flashing changes the lights of a trench run, not the flight', () => {
+  const dt = 1 / 60;
+  for (let seed = 1; seed <= 10; seed++) {
+    const [full, calm, mixed] = [() => false, () => true, (n) => n % 200 < 100].map((form) => {
+      const path = [];
+      let shots = 0,
+        n = 0,
+        fired = new Set();
+      const world = WORLDGEN.generate(seed * 7919, 'battle'),
+        station = world.props.find((p) => p.id === 'battle');
+      world.fx = { fire: -1e9, over: -1, until: 0 };
+      WARPRUN.start(world, station, { p: [0, 0, -0.1], yaw: 0, pitch: 0, roll: 0 }, seed);
+      for (let t = 8; world.run.stage !== 'out' && t < 120; t += dt) {
+        WARPRUN.step(world, dt, t, form(n++));
+        path.push(...WARPRUN.pose(world).p, ...world.run.fleet.map((f) => f.x));
+        for (const s of world.run.shots) if (!s.torp && !fired.has(s)) (fired.add(s), shots++);
+      }
+      return { path, shots };
+    });
+    assert.deepEqual(calm.path, full.path, 'seed ' + seed);
+    assert.deepEqual(mixed.path, full.path, 'seed ' + seed + ': switched on the way');
+    assert.ok(calm.shots < full.shots, 'seed ' + seed + ': ' + calm.shots + ' of ' + full.shots);
   }
 });
 

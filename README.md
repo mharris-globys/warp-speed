@@ -10,6 +10,7 @@ First-person flight through generated space scenes, with a different warp effect
 - The next place is built while the warp is on screen, so arriving costs texture reads instead of noise.
 - On Auto quality the render resolution starts at 1080p, climbs toward the screen's own (up to 5.8 megapixels) while there is room, and drops as far as 40% of 1080p to hold 60 fps.
 - With the system's reduced motion setting on, there is no flight: scenes are still and cross-fade.
+- Some scenes flash. **Reduce flashing** in the controls puts them in a calm form in which no part of the picture goes bright and dark more than three times a second. So far the trench run at the battle station has one. The switch is off at first, and reduced motion always turns it on. A page that embeds the engine can start with it on: `WarpEngine.create(canvas, { calm: true })`, or set `cfg.calm` at any time.
 
 ## Controls
 
@@ -19,7 +20,7 @@ First-person flight through generated space scenes, with a different warp effect
 | f | Full screen on or off |
 | t | Show or hide timings |
 | Click or tap the scene | A few places answer |
-| c, or the button at the upper right | Open or close the controls: warp, way in, way out, flight, destination, time at each stop, quality, and whether warps and locations are titled |
+| c, or the button at the upper right | Open or close the controls: warp, way in, way out, flight, destination, time at each stop, quality, whether warps and locations are titled, and reduced flashing |
 | Escape | Close the controls |
 
 Safari on iPhone gives full screen to video only, so the button is hidden there. Added to the Home Screen from a served copy, the page opens without the browser's bars.

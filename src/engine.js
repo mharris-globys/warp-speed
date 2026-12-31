@@ -34,6 +34,8 @@
     SHARP = 5760000,
     FAINT = 48000,
     TWIST = 3;
+  /* the switch "Reduce flashing" where nobody has set it: off, the full effect. create(canvas, { calm: true }) starts with it on */
+  const CALM = false;
 
   function create(canvas, opts) {
     const gl = canvas.getContext('webgl2', {
@@ -1710,7 +1712,11 @@
       kind: 'random',
       flight: 'random',
       reduce: false,
+      /* hold back whatever makes a part of the picture flash more than three times a second, in scenes that have such a form.
+         A page may set it here at the start or at any time. Scenes ask calmed(), as reduced motion always wants it too */
+      calm: opts.calm === undefined ? CALM : !!opts.calm,
     };
+    const calmed = () => cfg.calm || cfg.reduce;
     const R = GEN.rng((Math.random() * 2 ** 32) >>> 0);
     let bag = [],
       recent = [];
@@ -1950,7 +1956,7 @@
       st.since += dt;
       fly(dt);
       if ((st.phase === 'loc' || st.phase === 'fadeOut') && st.world.run && !cfg.reduce)
-        WARPRUN.step(st.world, dt, st.since);
+        WARPRUN.step(st.world, dt, st.since, calmed());
       const e = TR[st.enter].dur,
         x = TR[st.exit].dur;
       if (st.phase === 'boot') {
