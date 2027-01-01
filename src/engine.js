@@ -256,7 +256,10 @@
     P.rock = prog('bake:rock', F, S.FS_ROCK);
     P.cloud = prog('bake:cloud', F, S.FS_CLOUD);
     P.gas = prog('bake:gas', F, S.FS_GAS);
-    P.mix = prog('mix', F, S.FS_MIX);
+    /* Each transition has a program of its own. They are made one a frame behind the first warp, so that seven of them do not
+       keep the first picture waiting. No place is arrived at before all of them are ready: see locReady */
+    const mixP = {},
+      mixProg = (id) => mixP[id] || (mixP[id] = prog('mix:' + id, F, S.FS_MIX(TR[id].k)));
     P.rayM = prog('ray:mask', F, S.FS_RAYM);
     P.rayB = prog('ray:smear', F, S.FS_RAYB);
     P.rayC = prog('ray:add', F, S.FS_RAYC);
@@ -1775,7 +1778,7 @@
         fl = ex ? unwind(s.fl, u / (tr.k === 5 ? 0.45 : 0.72), hold) : s.fl;
       drawWarp(s.warp, s.wt, s.age, s.hue, s.seed, fl, ex ? smooth(0.5, 0, u) : 1);
       into(T.mix);
-      use(P.mix, {
+      use(mixProg(s.trans), {
         uA: T.scene.t,
         uW: T.warp.t,
         uNoise: noise,
@@ -1789,7 +1792,6 @@
         uWind: s.warp.trail ? handOf(s.warp, s.fl) * s.warp.trail.twist : 0,
         uT: s.wt,
         uFlash: opts.flash == null ? 1 : opts.flash,
-        uKind: tr.k,
         uTint: s.warp.tint,
         uB1: BURN[(s.burn || 0) % BURN.length][0],
         uB2: BURN[(s.burn || 0) % BURN.length][1],
@@ -1996,7 +1998,7 @@
         P.vol,
         P.blit,
         P.flare,
-        P.mix,
+        ...Object.keys(TR).map(mixProg),
         P.rayM,
         P.rayB,
         P.rayC,
@@ -2033,6 +2035,9 @@
         }
         return;
       }
+      /* the one this jump ends with comes first */
+      const next = [st.exit, ...Object.keys(TR)].find((id) => !mixP[id]);
+      if (next) mixProg(next);
       if (st.phase === 'loc' && !st.held && (st.leave || st.t > cfg.hold) && !busy()) engage();
       else if (st.phase === 'enter' && st.t >= e) {
         newWorld();

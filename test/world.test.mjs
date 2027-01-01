@@ -104,7 +104,95 @@ test('the adapted work keeps its licence and its credit', () => {
 
 test('the exported engine has its entry points', () => {
   assert.equal(typeof WarpEngine.create, 'function');
-  assert.ok(Object.values(WARP_SHADERS).every((s) => typeof s === 'string' && s.length > 0));
+  for (const [name, s] of Object.entries(WARP_SHADERS)) {
+    const text = name === 'FS_MIX' ? s(0) : s;
+    assert.ok(typeof text === 'string' && text.length > 0, name);
+  }
+});
+
+/** An engine on a WebGL that draws nothing: every program links as soon as it is asked for. frame() is one step of the loop. */
+function fakeEngine(options = {}) {
+  const shaders = new Map(),
+    made = [],
+    used = [];
+  const calls = {
+    getExtension: () => null,
+    isContextLost: () => false,
+    createShader: () => ({}),
+    shaderSource: (shader, text) => shaders.set(shader, text),
+    createProgram: () => {
+      const p = { text: '' };
+      made.push(p);
+      return p;
+    },
+    attachShader: (p, shader) => (p.text += shaders.get(shader)),
+    getProgramParameter: (p, what) => (what === 'ACTIVE_UNIFORMS' ? 0 : true),
+    getParameter: () => 8192,
+    checkFramebufferStatus: () => 'FRAMEBUFFER_COMPLETE',
+    useProgram: (p) => used.push(p),
+  };
+  /* constants are their own names, every other call does nothing */
+  const gl = new Proxy(calls, {
+    get: (o, k) => o[k] ?? (/^[A-Z]/.test(k) ? k : () => ({})),
+  });
+  const canvas = {
+    width: 320,
+    height: 180,
+    clientWidth: 320,
+    clientHeight: 180,
+    getContext: () => gl,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 320, height: 180 }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  let step = null,
+    now = performance.now();
+  Object.assign(globalThis, {
+    document: { addEventListener() {}, removeEventListener() {} },
+    requestAnimationFrame: (f) => ((step = f), 1),
+    cancelAnimationFrame() {},
+    devicePixelRatio: 1,
+  });
+  globalThis.window ??= globalThis;
+  const engine = WarpEngine.create(canvas, options);
+  return { engine, made, used, frame: () => step((now += 1000 / 60)) };
+}
+
+test('every transition is a program of its own, and none is missing when a jump needs it', () => {
+  const kinds = Object.entries(TRANSITIONS);
+  for (const [id, { k }] of kinds) {
+    const text = WARP_SHADERS.FS_MIX(k);
+    assert.ok(text.includes('const int uKind=' + k + ';'), id);
+    assert.doesNotMatch(text, /uniform int uKind/, id + ' still chooses at every pixel');
+    /* in a branch, a read without a named mip level makes an integrated GPU work out the other branches too */
+    assert.doesNotMatch(text, /\btexture\(/, id + ' reads a texture without naming its mip level');
+  }
+  const { engine, made, used, frame } = fakeEngine();
+  const kindOf = (p) => p.text.match(/const int uKind=(\d)/)?.[1],
+    mixes = () => made.filter(kindOf).map(kindOf);
+  assert.deepEqual(mixes(), [], 'they keep the first picture waiting');
+  Object.assign(engine.cfg, { warpDur: 0.1, hold: 0.1 });
+  engine.start();
+  const seen = new Set();
+  for (let i = 0; i < 4000 && seen.size < 2; i++) {
+    used.length = 0;
+    const before = engine.st.phase;
+    frame();
+    const { phase } = engine.st;
+    if (phase === 'exit' && before !== 'exit') {
+      assert.deepEqual(mixes().sort(), kinds.map(([, t]) => String(t.k)).sort());
+    }
+    if (phase === 'enter' || phase === 'exit') {
+      seen.add(phase);
+      const k = String(TRANSITIONS[engine.st[phase]].k);
+      assert.ok(
+        used.some((p) => kindOf(p) === k),
+        phase + ' is drawn with another program',
+      );
+    }
+  }
+  assert.deepEqual([...seen].sort(), ['enter', 'exit'], 'no whole jump flown');
+  assert.equal(mixes().length, kinds.length);
 });
 
 test('the warp-drive licence is in a comment that minifiers keep', () => {
