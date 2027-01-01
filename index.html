@@ -22,6 +22,9 @@
       <p id="pr"></p>
       <p id="pd"></p>
     </div>
+    <p class="note" id="note" hidden>
+      <span>Contains flashing light.</span> <span>Reduce flashing is in the controls.</span>
+    </p>
     <div class="hud" id="hud" hidden></div>
     <div class="top">
       <button
@@ -57,12 +60,17 @@
       <label>Warp<select id="warp"></select></label><label>Way in<select id="enter"></select></label
       ><label>Way out<select id="exit"></select></label
       ><label
-        >Flight<select id="flight">
+        >Speed<select id="speed">
           <option value="random">Random</option>
-          <option value="steady">Constant speed</option>
-          <option value="build">Slowly building speed</option>
-          <option value="twist">Twisting</option>
-          <option value="both">Twisting, building speed</option>
+          <option value="steady">Constant</option>
+          <option value="build">Slowly building</option>
+        </select></label
+      ><label
+        >Twist<select id="twist">
+          <option value="random">Random</option>
+          <option value="none">None</option>
+          <option value="steady">Steady</option>
+          <option value="grow">Slowly increasing</option>
         </select></label
       ><label>Destination<select id="kind"></select></label>
       <label
@@ -85,6 +93,7 @@
       <div class="btns">
         <label class="check"><input type="checkbox" id="tw" checked />Warp titles</label
         ><label class="check"><input type="checkbox" id="tl" checked />Location titles</label
+        ><label class="check"><input type="checkbox" id="rf" />Reduce flashing</label
         ><button type="button" id="th" aria-pressed="false">Timings</button
         ><button type="button" id="tm" aria-pressed="false">Reduced motion</button
         ><button type="submit" class="go" id="go">Engage</button>

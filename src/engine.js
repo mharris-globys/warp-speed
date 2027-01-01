@@ -34,6 +34,104 @@
     SHARP = 5760000,
     FAINT = 48000,
     TWIST = 3;
+  /* the switch "Reduce flashing" where nobody has set it: off, the full effect. create(canvas, { calm: true }) starts with it on */
+  const CALM = false;
+
+  /* ---- how a jump is flown ---- pure: the director calls these, and so do the tests.
+     Speed and twist are chosen apart. Speed is constant or builds slowly at a constant rate. A twist is steady, wound up in
+     the first few seconds, or it grows: it keeps winding at one slow rate for as long as the warp lasts. Neither ever goes
+     back within one warp, and everything that turns turns one way: twist, roll, tunnel wall, its streaks and the vortex.
+     WOUND is the most a growing twist reaches, in the units of uTw.x; EASE the seconds its rate takes to come and to go */
+  const WOUND = 2.9,
+    EASE = 0.9,
+    /* cfg.flight was one list for both, and pages that still set it go on working */
+    OLD_FLIGHT = {
+      steady: ['steady', 'none'],
+      build: ['build', 'none'],
+      twist: ['steady', 'steady'],
+      both: ['build', 'steady'],
+    };
+  function planFlight(w, cfg, R) {
+    const can = w.flight,
+      [askS, askT] = OLD_FLIGHT[cfg.flight] || [cfg.speed, cfg.twist],
+      x = R(),
+      y = R(),
+      half = R() < 0.5;
+    /* whatever is not a known choice counts as random */
+    const speed = !can
+      ? 'steady'
+      : ['steady', 'build'].includes(askS)
+        ? askS
+        : y < 0.5
+          ? 'build'
+          : 'steady';
+    const twist =
+      can !== 'both'
+        ? 'none'
+        : ['none', 'steady', 'grow'].includes(askT)
+          ? askT
+          : x < 0.32
+            ? half
+              ? 'grow'
+              : 'steady'
+            : 'none';
+    /* each streak warp gets its own starting speed */
+    const v0 = can ? R.r(w.vmin || 0.65, w.vmin ? 1.75 : 1.55) : 1;
+    /* how far a twisting warp is wound, either way. 1 is a moderate corkscrew. A growing one ends tighter than any steady one */
+    const turn =
+        twist === 'steady' ? R.r(-TWIST, TWIST) : twist === 'grow' ? R.sign() * R.r(3.2, 4) : 0,
+      sign = Math.sign(turn),
+      spin = sign || w.spin || R.sign(),
+      twA = turn * 0.7;
+    return {
+      style: { speed, twist },
+      /* the name this had when there was one list */
+      flight:
+        twist !== 'none'
+          ? speed === 'build'
+            ? 'both'
+            : 'twist'
+          : speed === 'build'
+            ? 'build'
+            : 'steady',
+      fl: { tw: 0, roll: 0, v: v0, hand: spin },
+      v0,
+      acc: speed === 'build' ? (v0 * R.r(0.45, 0.95)) / cfg.warpDur : 0,
+      twist: turn,
+      spin,
+      twA,
+      /* a very short warp does not wind faster than this, it only gets less far */
+      twS: twist === 'grow' ? twA / Math.max(cfg.warpDur - EASE / 2, 5) : 0,
+      twV: 0,
+      twR: sign * R.r(0, 0.35) * (twist === 'grow' ? 1 : Math.min(1.5, Math.abs(turn))),
+      g: 0,
+    };
+  }
+  function flyOn(st, dt) {
+    const f = st.fl,
+      w = st.phase === 'warp',
+      grow = st.twS !== 0;
+    /* a corkscrew keeps its twist until the picture is gone: unwinding it would reverse the turn */
+    const g = w
+      ? (st.g = smooth(0, 2.2 + (grow ? 0 : 0.5 * Math.abs(st.twist)), st.t))
+      : st.phase === 'exit'
+        ? st.g
+        : 0;
+    if (w) f.v = Math.min(st.v0 * 2.2, f.v + st.acc * dt);
+    if (w || st.phase === 'enter' || st.phase === 'exit') st.wt += f.v * dt;
+    if (grow) {
+      /* the rate comes and goes over EASE, so the turning never starts or stops with a jerk: not at the start, not at the
+         limit, and not when the way out begins, where it runs down. brake is what it still winds while it does */
+      const full = Math.abs(st.twS),
+        now = Math.abs(st.twV),
+        most = (full / EASE) * dt,
+        brake = (now * now * EASE) / (2 * full),
+        want = w && WOUND - Math.abs(f.tw) > brake + now * dt ? full : 0;
+      st.twV = st.spin * clamp(want, now - most, now + most);
+      f.tw = clamp(f.tw + st.twV * dt, -WOUND, WOUND);
+    } else f.tw = st.twA * g;
+    f.roll += st.twR * g * dt;
+  }
 
   function create(canvas, opts) {
     const gl = canvas.getContext('webgl2', {
@@ -158,7 +256,10 @@
     P.rock = prog('bake:rock', F, S.FS_ROCK);
     P.cloud = prog('bake:cloud', F, S.FS_CLOUD);
     P.gas = prog('bake:gas', F, S.FS_GAS);
-    P.mix = prog('mix', F, S.FS_MIX);
+    /* Each transition has a program of its own. They are made one a frame behind the first warp, so that seven of them do not
+       keep the first picture waiting. No place is arrived at before all of them are ready: see locReady */
+    const mixP = {},
+      mixProg = (id) => mixP[id] || (mixP[id] = prog('mix:' + id, F, S.FS_MIX(TR[id].k)));
     P.rayM = prog('ray:mask', F, S.FS_RAYM);
     P.rayB = prog('ray:smear', F, S.FS_RAYB);
     P.rayC = prog('ray:add', F, S.FS_RAYC);
@@ -176,7 +277,7 @@
     P.flare = prog('flare', S.VS_FLARE, S.FS_FLARE);
 
     /* the trench run's own programs, see trench.js */
-    const RUN = ['surface', 'trench', 'bolts'];
+    const RUN = ['surface', 'trench', 'bolts', 'ember'];
     /* set pieces compile the first time a destination needs one; the warp holds until it is ready */
     const propP = {},
       propProg = (id) =>
@@ -1677,7 +1778,7 @@
         fl = ex ? unwind(s.fl, u / (tr.k === 5 ? 0.45 : 0.72), hold) : s.fl;
       drawWarp(s.warp, s.wt, s.age, s.hue, s.seed, fl, ex ? smooth(0.5, 0, u) : 1);
       into(T.mix);
-      use(P.mix, {
+      use(mixProg(s.trans), {
         uA: T.scene.t,
         uW: T.warp.t,
         uNoise: noise,
@@ -1691,7 +1792,6 @@
         uWind: s.warp.trail ? handOf(s.warp, s.fl) * s.warp.trail.twist : 0,
         uT: s.wt,
         uFlash: opts.flash == null ? 1 : opts.flash,
-        uKind: tr.k,
         uTint: s.warp.tint,
         uB1: BURN[(s.burn || 0) % BURN.length][0],
         uB2: BURN[(s.burn || 0) % BURN.length][1],
@@ -1708,9 +1808,15 @@
       enter: 'random',
       exit: 'random',
       kind: 'random',
-      flight: 'random',
+      speed: 'random' /* steady, build */,
+      twist: 'random' /* none, steady, grow */,
+      flight: null /* the old list for both: see OLD_FLIGHT */,
       reduce: false,
+      /* hold back whatever makes a part of the picture flash more than three times a second, in scenes that have such a form.
+         A page may set it here at the start or at any time. Scenes ask calmed(), as reduced motion always wants it too */
+      calm: opts.calm === undefined ? CALM : !!opts.calm,
     };
+    const calmed = () => cfg.calm || cfg.reduce;
     const R = GEN.rng((Math.random() * 2 ** 32) >>> 0);
     let bag = [],
       recent = [];
@@ -1750,53 +1856,13 @@
       st.exit = cfg.exit === 'random' ? R.pick(w.exit) : cfg.exit;
       st.hue = R.r(-w.hue, w.hue);
       st.seed = R.r(0, 40);
-      /* flight: each streak warp gets its own starting speed. It then either holds that speed or builds slowly
-     at a constant rate until it leaves; speed never rises and falls within one warp. Some also twist. */
-      const can = w.flight,
-        x = R(),
-        c = cfg.flight;
-      let tw = false,
-        ac = false;
-      if (can) {
-        if (c === 'random') {
-          tw = x < 0.32;
-          ac = R() < 0.5;
-        } else {
-          tw = c === 'twist' || c === 'both';
-          ac = c === 'build' || c === 'both';
-        }
-        if (can === 'speed') tw = false;
-      }
-      st.flight = tw && ac ? 'both' : tw ? 'twist' : ac ? 'build' : 'steady';
-      const v0 = can ? R.r(w.vmin || 0.65, w.vmin ? 1.75 : 1.55) : 1;
-      st.fl = { tw: 0, roll: 0, v: v0 };
-      st.v0 = v0;
-      st.acc = ac ? (v0 * R.r(0.45, 0.95)) / cfg.warpDur : 0;
+      Object.assign(st, planFlight(w, cfg, R));
       st.wt = st.seed;
       st.burn = Math.floor(R() * BURN.length);
-      /* how far a twisting warp is wound, either way. 1 is a moderate corkscrew. The tunnel, its streaks and the vortex all
-         turn the way the twist does */
-      st.twist = tw ? R.r(-TWIST, TWIST) : 0;
-      const wound = Math.abs(st.twist);
-      st.spin = Math.sign(st.twist) || w.spin || R.sign();
-      st.fl.hand = st.spin;
-      st.twA = st.twist * 0.7;
-      st.twR = Math.sign(st.twist) * R.r(0, 0.35) * Math.min(1.5, wound);
     }
-    function fly(dt) {
-      if (!st.fl) return;
-      const f = st.fl,
-        w = st.phase === 'warp',
-        g = w
-          ? (st.g = smooth(0, 2.2 + 0.5 * Math.abs(st.twist), st.t))
-          : st.phase === 'exit'
-            ? st.g
-            : 0; /* a corkscrew keeps its twist until the picture is gone: unwinding it would reverse the turn */
-      if (w) f.v = Math.min(st.v0 * 2.2, f.v + st.acc * dt);
-      if (w || st.phase === 'enter' || st.phase === 'exit') st.wt += f.v * dt;
-      f.tw = st.twA * g;
-      f.roll += st.twR * g * dt;
-    }
+    const fly = (dt) => {
+      if (st.fl) flyOn(st, dt);
+    };
     function newWorld() {
       let k = cfg.kind === 'random' ? null : cfg.kind,
         w; /* no kind of place comes round again until a dozen others have */
@@ -1829,8 +1895,9 @@
     const busy = () => !cfg.reduce && st.since < st.world.fx.until;
     function engage() {
       if (st.phase === 'loc') {
-        /* a trench run is too long to wait for, and there is no way to jump from inside a trench: dip to black, then warp */
-        if (st.world.run && st.world.fx.over < 0) go('fadeOut');
+        /* a trench run is too long to wait for, and there is no way to jump from inside a trench, nor while the flight back still
+           moves the camera: dip to black, then warp */
+        if (st.world.run && !st.world.run.rest) go('fadeOut');
         else if (busy() && st.world.fx.over < 0) st.leave = true;
         else if (cfg.reduce) go('fadeOut');
         else {
@@ -1863,8 +1930,8 @@
         t = st.since,
         fx = w.fx,
         still = t >= fx.at + (fx.open ? OPENS : SHUTS);
-      /* on a run nothing answers, so the page brings its bar up */
-      if (w.run && fx.over < 0) return w.run.a < TWICE;
+      /* on a run nothing answers, so the page brings its button back; Engage and Space leave the run */
+      if (w.run && !w.run.rest) return w.run.a < TWICE;
       let best = null,
         at = 1e9;
       for (const o of [...w.bodies, ...w.props]) {
@@ -1931,7 +1998,7 @@
         P.vol,
         P.blit,
         P.flare,
-        P.mix,
+        ...Object.keys(TR).map(mixProg),
         P.rayM,
         P.rayB,
         P.rayC,
@@ -1949,7 +2016,7 @@
       st.since += dt;
       fly(dt);
       if ((st.phase === 'loc' || st.phase === 'fadeOut') && st.world.run && !cfg.reduce)
-        WARPRUN.step(st.world, dt, st.since);
+        WARPRUN.step(st.world, dt, st.since, calmed());
       const e = TR[st.enter].dur,
         x = TR[st.exit].dur;
       if (st.phase === 'boot') {
@@ -1968,6 +2035,9 @@
         }
         return;
       }
+      /* the one this jump ends with comes first */
+      const next = [st.exit, ...Object.keys(TR)].find((id) => !mixP[id]);
+      if (next) mixProg(next);
       if (st.phase === 'loc' && !st.held && (st.leave || st.t > cfg.hold) && !busy()) engage();
       else if (st.phase === 'enter' && st.t >= e) {
         newWorld();
@@ -2219,5 +2289,5 @@
     canvas.addEventListener('webglcontextlost', lost);
     return api;
   }
-  window.WarpEngine = { create };
+  window.WarpEngine = { create, planFlight, flyOn, OLD_FLIGHT, WOUND };
 })();

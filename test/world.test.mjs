@@ -57,7 +57,7 @@ test('every set piece a destination places has a program', () => {
 });
 
 test('the taps have something to set off', () => {
-  for (const id of ['laser', 'blast', 'sparks', 'surface', 'trench', 'bolts'])
+  for (const id of ['laser', 'blast', 'sparks', 'surface', 'trench', 'bolts', 'ember'])
     assert.ok(WARP_OBJECTS[id], 'the battle station has no ' + id);
   assert.ok(WARP_OBJECTS.sparks.vs, 'the sparks need a vertex shader of their own');
   for (let seed = 1; seed <= 40; seed++) {
@@ -104,7 +104,95 @@ test('the adapted work keeps its licence and its credit', () => {
 
 test('the exported engine has its entry points', () => {
   assert.equal(typeof WarpEngine.create, 'function');
-  assert.ok(Object.values(WARP_SHADERS).every((s) => typeof s === 'string' && s.length > 0));
+  for (const [name, s] of Object.entries(WARP_SHADERS)) {
+    const text = name === 'FS_MIX' ? s(0) : s;
+    assert.ok(typeof text === 'string' && text.length > 0, name);
+  }
+});
+
+/** An engine on a WebGL that draws nothing: every program links as soon as it is asked for. frame() is one step of the loop. */
+function fakeEngine(options = {}) {
+  const shaders = new Map(),
+    made = [],
+    used = [];
+  const calls = {
+    getExtension: () => null,
+    isContextLost: () => false,
+    createShader: () => ({}),
+    shaderSource: (shader, text) => shaders.set(shader, text),
+    createProgram: () => {
+      const p = { text: '' };
+      made.push(p);
+      return p;
+    },
+    attachShader: (p, shader) => (p.text += shaders.get(shader)),
+    getProgramParameter: (p, what) => (what === 'ACTIVE_UNIFORMS' ? 0 : true),
+    getParameter: () => 8192,
+    checkFramebufferStatus: () => 'FRAMEBUFFER_COMPLETE',
+    useProgram: (p) => used.push(p),
+  };
+  /* constants are their own names, every other call does nothing */
+  const gl = new Proxy(calls, {
+    get: (o, k) => o[k] ?? (/^[A-Z]/.test(k) ? k : () => ({})),
+  });
+  const canvas = {
+    width: 320,
+    height: 180,
+    clientWidth: 320,
+    clientHeight: 180,
+    getContext: () => gl,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 320, height: 180 }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  let step = null,
+    now = performance.now();
+  Object.assign(globalThis, {
+    document: { addEventListener() {}, removeEventListener() {} },
+    requestAnimationFrame: (f) => ((step = f), 1),
+    cancelAnimationFrame() {},
+    devicePixelRatio: 1,
+  });
+  globalThis.window ??= globalThis;
+  const engine = WarpEngine.create(canvas, options);
+  return { engine, made, used, frame: () => step((now += 1000 / 60)) };
+}
+
+test('every transition is a program of its own, and none is missing when a jump needs it', () => {
+  const kinds = Object.entries(TRANSITIONS);
+  for (const [id, { k }] of kinds) {
+    const text = WARP_SHADERS.FS_MIX(k);
+    assert.ok(text.includes('const int uKind=' + k + ';'), id);
+    assert.doesNotMatch(text, /uniform int uKind/, id + ' still chooses at every pixel');
+    /* in a branch, a read without a named mip level makes an integrated GPU work out the other branches too */
+    assert.doesNotMatch(text, /\btexture\(/, id + ' reads a texture without naming its mip level');
+  }
+  const { engine, made, used, frame } = fakeEngine();
+  const kindOf = (p) => p.text.match(/const int uKind=(\d)/)?.[1],
+    mixes = () => made.filter(kindOf).map(kindOf);
+  assert.deepEqual(mixes(), [], 'they keep the first picture waiting');
+  Object.assign(engine.cfg, { warpDur: 0.1, hold: 0.1 });
+  engine.start();
+  const seen = new Set();
+  for (let i = 0; i < 4000 && seen.size < 2; i++) {
+    used.length = 0;
+    const before = engine.st.phase;
+    frame();
+    const { phase } = engine.st;
+    if (phase === 'exit' && before !== 'exit') {
+      assert.deepEqual(mixes().sort(), kinds.map(([, t]) => String(t.k)).sort());
+    }
+    if (phase === 'enter' || phase === 'exit') {
+      seen.add(phase);
+      const k = String(TRANSITIONS[engine.st[phase]].k);
+      assert.ok(
+        used.some((p) => kindOf(p) === k),
+        phase + ' is drawn with another program',
+      );
+    }
+  }
+  assert.deepEqual([...seen].sort(), ['enter', 'exit'], 'no whole jump flown');
+  assert.equal(mixes().length, kinds.length);
 });
 
 test('the warp-drive licence is in a comment that minifiers keep', () => {
@@ -114,16 +202,133 @@ test('the warp-drive licence is in a comment that minifiers keep', () => {
   );
 });
 
-/** A whole trench run without a picture, dt seconds a step: calls look after every step until the station is set to blow. */
-function flyTrench(seed, dt, look) {
+/** Flies one jump's plan without a picture, as the director does. look gets the state after every step. */
+function flyPlan(warp, cfg, seed, { dt = 1 / 60, dur = 7, exit = 2 } = {}, look = () => {}) {
+  const st = WarpEngine.planFlight(warp, { warpDur: 7, ...cfg }, WORLDGEN.rng(seed));
+  st.wt = 0;
+  for (const [phase, seconds] of [
+    ['enter', 2.4],
+    ['warp', dur],
+    ['exit', exit],
+  ])
+    for (st.phase = phase, st.t = 0; st.t < seconds;) {
+      st.t += dt;
+      WarpEngine.flyOn(st, dt);
+      look(st, phase);
+    }
+  return st;
+}
+const BOTH = { flight: 'both' };
+
+test('speed and twist are chosen apart: all six combinations', () => {
+  for (const speed of ['steady', 'build'])
+    for (const twist of ['none', 'steady', 'grow'])
+      for (let seed = 1; seed <= 20; seed++) {
+        const st = flyPlan(BOTH, { speed, twist }, seed),
+          name = speed + ' ' + twist + ' ' + seed;
+        assert.deepEqual(st.style, { speed, twist }, name);
+        assert.equal(st.fl.v > st.v0, speed === 'build', name);
+        assert.equal(st.fl.tw !== 0, twist !== 'none', name);
+        if (twist === 'grow')
+          assert.ok(Math.abs(st.fl.tw) > 2.1, name + ': no tighter than steady');
+      }
+});
+
+test('a twist never turns back: twist, roll, tunnel and vortex keep one sign', () => {
+  for (const twist of ['steady', 'grow']) {
+    const signs = new Set();
+    for (const dt of [1 / 60, 1 / 12])
+      for (const dur of [0.5, 3, 7, 40])
+        for (let seed = 1; seed <= 20; seed++) {
+          let tw = 0,
+            roll = 0;
+          const st = flyPlan(BOTH, { twist }, seed, { dt, dur }, ({ fl, spin }) => {
+            assert.ok(fl.tw * spin >= tw && fl.roll * spin >= roll, twist + ' turns back');
+            assert.equal(fl.hand, spin);
+            tw = fl.tw * spin;
+            roll = fl.roll * spin;
+          });
+          signs.add(st.spin);
+          assert.ok(tw <= WarpEngine.WOUND, 'past the limit: ' + tw);
+        }
+    assert.equal(signs.size, 2, 'both ways round');
+  }
+});
+
+test('a growing twist winds at one rate, without a jerk, over as long as the warp lasts', () => {
+  for (const warpDur of [7, 20])
+    for (let seed = 1; seed <= 20; seed++) {
+      const at = [];
+      const st = flyPlan(
+        BOTH,
+        { twist: 'grow', warpDur },
+        seed,
+        { dur: warpDur },
+        ({ fl }, phase) => {
+          if (phase === 'warp') at.push(Math.abs(fl.tw));
+        },
+      );
+      const rate = at.map((x, i) => (x - (at[i - 1] || 0)) * 60),
+        full = Math.abs(st.twS);
+      assert.ok(Math.abs(at.at(-1) - Math.abs(st.twA)) < 0.05, 'reaches ' + at.at(-1));
+      for (const r of rate.slice(60, -1)) assert.ok(Math.abs(r - full) < 1e-6, 'rate ' + r);
+      for (let i = 1; i < rate.length; i++)
+        assert.ok(Math.abs(rate[i] - rate[i - 1]) <= full / 50, 'a jerk');
+    }
+});
+
+test('chance: a third of the jumps twist, half of those ever tighter, half of all build speed', () => {
+  const R = WORLDGEN.rng(7),
+    n = { none: 0, steady: 0, grow: 0, build: 0 };
+  for (let i = 0; i < 6000; i++) {
+    const { style } = WarpEngine.planFlight(
+      BOTH,
+      { warpDur: 7, speed: 'random', twist: 'random' },
+      R,
+    );
+    n[style.twist]++;
+    if (style.speed === 'build') n.build++;
+  }
+  for (const [k, share] of Object.entries({ none: 0.68, steady: 0.16, grow: 0.16, build: 0.5 }))
+    assert.ok(Math.abs(n[k] / 6000 - share) < 0.03, k + ' ' + n[k] / 6000);
+});
+
+test('a warp only flies the way it can', () => {
+  const ask = { speed: 'build', twist: 'grow' };
+  assert.deepEqual(flyPlan({ flight: 'speed' }, ask, 1).style, { speed: 'build', twist: 'none' });
+  const fixed = flyPlan({}, ask, 1);
+  assert.deepEqual(fixed.style, { speed: 'steady', twist: 'none' });
+  assert.equal(fixed.fl.v, 1);
+});
+
+test('the old single flight setting still works', () => {
+  for (const [flight, speed, twist] of [
+    ['steady', 'steady', 'none'],
+    ['build', 'build', 'none'],
+    ['twist', 'steady', 'steady'],
+    ['both', 'build', 'steady'],
+  ]) {
+    const st = flyPlan(BOTH, { flight, speed: 'random', twist: 'random' }, 3);
+    assert.deepEqual(st.style, { speed, twist });
+    assert.equal(st.flight, flight);
+  }
+  const { style } = flyPlan(BOTH, { flight: 'random', speed: 'build', twist: 'grow' }, 3);
+  assert.deepEqual(style, { speed: 'build', twist: 'grow' });
+});
+
+/** Seconds between the overload and the station blowing up: OVER in engine.js. */
+const BLOW = 1.4;
+
+/** A whole trench run without a picture, dt seconds a step: calls look after every step until the station blows up. */
+function flyTrench(seed, dt, look, calm) {
   const world = WORLDGEN.generate(seed * 7919, 'battle'),
     station = world.props.find((p) => p.id === 'battle');
   world.fx = { fire: -1e9, over: -1, until: 0 };
   WARPRUN.start(world, station, { p: [0, 0, -0.1], yaw: 0, pitch: 0, roll: 0 }, seed);
   let t = 8;
-  while (world.fx.over < 0 && t < 160) {
+  while ((world.fx.over < 0 || t < world.fx.over + BLOW) && t < 160) {
     t += dt;
-    WARPRUN.step(world, dt, t);
+    WARPRUN.step(world, dt, t, calm);
     look(world.run, WARPRUN.pose(world), t);
   }
   return { world, seconds: t - 8 };
@@ -148,6 +353,68 @@ test('the trench run gets through, whatever the frame rate, and ends where it be
       assert.ok(Math.hypot(last.p[0], last.p[1], last.p[2] + 0.1) < 0.3, name + ': ends elsewhere');
       assert.ok(Math.abs(last.yaw) + Math.abs(last.pitch) < 1e-6, name + ': looks elsewhere');
     }
+});
+
+test('the weapon charges on the way back, and the station blows up as the camera comes to rest', () => {
+  for (let seed = 1; seed <= 25; seed++) {
+    const at = [];
+    let fire = null;
+    const { world } = flyTrench(seed, 1 / 60, (run, pose, t) => {
+      if (fire === null && run.fired) fire = t;
+      if (run.stage === 'out') at.push([t, ...pose.p]);
+    });
+    const speed = (i) =>
+      Math.hypot(...[1, 2, 3].map((k) => at[i][k] - at[i - 1][k])) / (at[i][0] - at[i - 1][0]);
+    const top = Math.max(...at.slice(1).map((_, i) => speed(i + 1)));
+    const lit = at.findIndex((q) => q[0] >= fire);
+    assert.ok(world.fx.over - fire > 3.2, 'seed ' + seed + ': the beam never stands');
+    assert.ok(speed(lit) > 0.1 * top, 'seed ' + seed + ': charges with the camera at rest');
+    assert.ok(speed(at.length - 1) < 0.05 * top, 'seed ' + seed + ': blows up in full flight');
+  }
+});
+
+test('the wingmen fly smoothly', () => {
+  const dt = 1 / 60;
+  for (let seed = 1; seed <= 25; seed++) {
+    const was = [[], [], []];
+    flyTrench(seed, dt, (run) => {
+      if (run.stage !== 'trench' && run.stage !== 'end') return;
+      run.fleet.forEach((f, i) => {
+        const w = was[i];
+        if (f.z > 2) w.length = 0;
+        else w.push([f.x + (f.side || 0), f.y + (f.up || 0)]);
+        if (w.length < 3) return;
+        const [a, b, c] = w.slice(-3);
+        const pull = Math.hypot(a[0] - 2 * b[0] + c[0], a[1] - 2 * b[1] + c[1]) / (dt * dt);
+        assert.ok(pull < 8, 'wingman ' + i + ', seed ' + seed + ': jerks, ' + pull);
+      });
+    });
+  }
+});
+
+test('reduced flashing changes the lights of a trench run, not the flight', () => {
+  const dt = 1 / 60;
+  for (let seed = 1; seed <= 10; seed++) {
+    const [full, calm, mixed] = [() => false, () => true, (n) => n % 200 < 100].map((form) => {
+      const path = [];
+      let shots = 0,
+        n = 0,
+        fired = new Set();
+      const world = WORLDGEN.generate(seed * 7919, 'battle'),
+        station = world.props.find((p) => p.id === 'battle');
+      world.fx = { fire: -1e9, over: -1, until: 0 };
+      WARPRUN.start(world, station, { p: [0, 0, -0.1], yaw: 0, pitch: 0, roll: 0 }, seed);
+      for (let t = 8; world.run.stage !== 'out' && t < 120; t += dt) {
+        WARPRUN.step(world, dt, t, form(n++));
+        path.push(...WARPRUN.pose(world).p, ...world.run.fleet.map((f) => f.x));
+        for (const s of world.run.shots) if (!s.torp && !fired.has(s)) (fired.add(s), shots++);
+      }
+      return { path, shots };
+    });
+    assert.deepEqual(calm.path, full.path, 'seed ' + seed);
+    assert.deepEqual(mixed.path, full.path, 'seed ' + seed + ': switched on the way');
+    assert.ok(calm.shots < full.shots, 'seed ' + seed + ': ' + calm.shots + ' of ' + full.shots);
+  }
 });
 
 test('nobody flies into anything in the trench', () => {

@@ -538,10 +538,14 @@ void main(){float x=max(abs(vP.x)-vS.x,0.);float t=clamp(vP.x/max(vS.x,.5)*.5+.5
   float g=exp(-d2*1.6)+.12*exp(-d2*.45);float al=smoothstep(0.,.35,t)*(1.-.45*smoothstep(.85,1.,t));o=vec4(mix(vC2,vC,smoothstep(.1,.8,t))*g*al,0.);}`;
 
   /* ---- transition: location and warp frames in, one HDR frame out. uP: 0 location, 1 warp ---- */
-  const FS_MIX =
+  /* One program for each transition (kind, see TRANSITIONS): with all of them in one, behind a uniform, an integrated GPU pays for
+     every branch at every pixel. For the same reason every read here names its mip level: textures read inside a branch
+     otherwise make it work out the others too. Nothing read here has more than one level */
+  const FS_MIX = (kind) =>
     HEAD +
+    `const int uKind=${kind};` +
     `
-uniform sampler2D uA,uW;uniform sampler3D uNoise;uniform vec2 uRes;uniform float uP,uInv,uT,uFlash;uniform int uKind;uniform vec3 uTint,uB1,uB2;uniform vec2 uFo;uniform vec3 uTw;uniform float uSpin,uWind,uHold;out vec4 o;vec2 gAsp;
+uniform sampler2D uA,uW;uniform sampler3D uNoise;uniform vec2 uRes;uniform float uP,uInv,uT,uFlash;uniform vec3 uTint,uB1,uB2;uniform vec2 uFo;uniform vec3 uTw;uniform float uSpin,uWind,uHold;out vec4 o;vec2 gAsp;vec4 tn(vec3 p){return textureLod(uNoise,p,0.);}vec4 tl(sampler2D s,vec2 p){return textureLod(s,p,0.);}
 float S5(float z){z=clamp(z,0.,1.);return z*z*z*(z*(z*6.-15.)+10.);}
 float J(){return fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));}
 /* q is measured from the warp's vanishing point, which is not always the middle of the frame.
@@ -553,33 +557,33 @@ vec2 uvq(vec2 q){return (q+uFo)/gAsp*.5+.5;}
 vec2 rt(vec2 v,float a){float s=sin(a),c=cos(a);return vec2(c*v.x-s*v.y,s*v.x+c*v.y);}
 float lean(float r,vec2 k){return k.x*log(4.*r+1.)-k.y/(r+.04);}
 vec2 bent(vec2 v,vec2 k){return k==vec2(0.)?v:rt(v,-lean(length(v),k));}
-vec3 rb(sampler2D s,vec2 q,float a,float ch,float dr,vec2 k){float sp=a+ch*2.;if(sp<.002)return texture(s,uvq(q)).rgb;if(k!=vec2(0.))q=rt(q,lean(length(q),k));vec3 c=vec3(0.),w=vec3(0.);float j=J(),kc=clamp(ch*3./sp,0.,1.);
-   for(int i=0;i<8;i++){float f=(float(i)+j)/8.;vec3 h=mix(vec3(1.),max(1.-abs(vec3(1.,.5,0.)-f)*2.,0.),kc);c+=texture(s,uvq(bent(q*(1.+dr*(ch-sp*f)),k))).rgb*h;w+=h;}return c/w;}
+vec3 rb(sampler2D s,vec2 q,float a,float ch,float dr,vec2 k){float sp=a+ch*2.;if(sp<.002)return tl(s,uvq(q)).rgb;if(k!=vec2(0.))q=rt(q,lean(length(q),k));vec3 c=vec3(0.),w=vec3(0.);float j=J(),kc=clamp(ch*3./sp,0.,1.);
+   for(int i=0;i<8;i++){float f=(float(i)+j)/8.;vec3 h=mix(vec3(1.),max(1.-abs(vec3(1.,.5,0.)-f)*2.,0.),kc);c+=tl(s,uvq(bent(q*(1.+dr*(ch-sp*f)),k))).rgb*h;w+=h;}return c/w;}
 vec3 two(vec2 qa,float aa,float ca,vec2 qw,float ab,float cb,float m,vec2 k){vec3 a=vec3(0.),b=vec3(0.);float dr=uInv>.5?-1.:1.;if(m<.998)a=rb(uA,qa,aa,ca,dr,vec2(0.));if(m>.002)b=rb(uW,qw,ab,cb,-dr,k);return mix(a,b,m);}
 /* Streaks. A plain motion blur averages detail into mush; three things keep it stringy:
    every streak has its own length and phase (st, constant along the motion), bright samples
    outweigh dark ones so stars draw lines, and the taps follow the real path (rotate + zoom). */
 vec3 smear(sampler2D s,vec2 q,float ang,vec2 zm,float ch,float st,float k,vec2 ln){
-  float e=abs(ang)+length(zm)+ch;if(e<.004)return texture(s,uvq(q)).rgb;if(ln!=vec2(0.))q=rt(q,lean(length(q),ln));
+  float e=abs(ang)+length(zm)+ch;if(e<.004)return tl(s,uvq(q)).rgb;if(ln!=vec2(0.))q=rt(q,lean(length(q),ln));
   vec3 c=vec3(0.),w=vec3(0.);float kc=clamp(ch*3./e,0.,1.),L=mix(1.,.25+1.5*st,k),j=mix(J(),fract(st*9.+J()*.5),k);
   for(int i=0;i<12;i++){float f=(float(i)+j)/12.;float a=ang*f*L;vec2 z=max(vec2(1.+ch)-(zm*L+2.*ch)*f,vec2(.02));
-    vec3 x=texture(s,uvq(bent(mat2(cos(a),sin(a),-sin(a),cos(a))*q*z,ln))).rgb;float l=dot(x,vec3(.33));
+    vec3 x=tl(s,uvq(bent(mat2(cos(a),sin(a),-sin(a),cos(a))*q*z,ln))).rgb;float l=dot(x,vec3(.33));
     vec3 h=mix(vec3(1.),max(1.-abs(vec3(1.,.5,0.)-f)*2.,0.),kc)*(1.+k*4.5*l/(1.+l));c+=x*h;w+=h;}
   return c/w;}
 vec3 both(vec2 qa,vec2 za,float ca,vec2 qw,vec2 zb,float cb,float m,float st,float k,vec2 ln){vec3 a=vec3(0.),b=vec3(0.);
   if(m<.998)a=smear(uA,qa,0.,za,ca,st,k,vec2(0.));if(m>.002)b=smear(uW,qw,0.,zb,cb,st,k,ln);return mix(a,b,m);}
 /* light trails that run along the same lines: v is position along the streak */
-float trails(vec3 lane,float v){float a=texture(uNoise,vec3(lane.xy,v*.30+lane.z)).g,b=texture(uNoise,vec3(lane.xy*1.9+.3,v*.18+lane.z)).a;return pow(clamp(a*.75+b*.62-.08,0.,1.3),7.);}
+float trails(vec3 lane,float v){float a=tn(vec3(lane.xy,v*.30+lane.z)).g,b=tn(vec3(lane.xy*1.9+.3,v*.18+lane.z)).a;return pow(clamp(a*.75+b*.62-.08,0.,1.3),7.);}
 void main(){vec2 u=gl_FragCoord.xy/uRes;vec2 asp=vec2(uRes.x/uRes.y,1.);gAsp=asp;vec2 q=(u-.5)*2.*asp-uFo;float r=length(q);float p=uP;vec3 c;float rmax=length(asp)*1.08+length(uFo);float e=uInv>.5?1.-p:p,gA=uInv>.5?-1.:1.,gW=-gA;/* e is time, 0 to 1 either way */
   /* One corkscrew for the whole frame: what is left of the warp's twist (uTw.x, see unwind in engine.js) also bends the light
      trails and the place we arrive at, so their lines never cross */
   vec2 ln=vec2(uTw.x,uWind);float wd=uTw.x*(log(4.*r+1.)-uHold);vec2 qa=uInv>.5?rt(q,wd):q;
   float hump=4.*p*(1.-p);float sk=smoothstep(.02,.35,hump);vec2 dir=rt(q/max(r,1e-4),wd-uWind*p/(r+.04)+uTw.y);float lr=log(r+.03);
-  float st=smoothstep(.24,.76,texture(uNoise,vec3(dir*3.6,.31)).a*.6+texture(uNoise,vec3(dir*1.7,.77)).g*.4);
+  float st=smoothstep(.24,.76,tn(vec3(dir*3.6,.31)).a*.6+tn(vec3(dir*1.7,.77)).g*.4);
   if(uKind==0){float m=smoothstep(.52,.66,p);c=both(qa,vec2(.62*p*p+.12*sk)*gA,.007*p,q,vec2(.55*(1.-p))*gW,0.,m,st,sk,ln);
     float t=trails(vec3(dir*2.6,.1),lr-uT*2.2);c+=(uTint+.15)*t*hump*smoothstep(.04,.5,r)*.95;
     float f=exp(-pow((p-.57)*9.,2.));c+=uTint*f*uFlash*(1.5*exp(-r*3.4)+.05);}
-  else if(uKind==1){float R=pow(e,2.2)*rmax*1.25;float n=texture(uNoise,vec3(dir*1.1,uT*.2)).g-.5;float d=r-R*(1.+n*.22+(st-.5)*.42);float in_=smoothstep(.05+R*.1,-.05-R*.1,d);
+  else if(uKind==1){float R=pow(e,2.2)*rmax*1.25;float n=tn(vec3(dir*1.1,uT*.2)).g-.5;float d=r-R*(1.+n*.22+(st-.5)*.42);float in_=smoothstep(.05+R*.1,-.05-R*.1,d);
     float m=uInv>.5?1.-in_:in_;c=both(qa,vec2(.68*p*sk+.1*p)*gA,.009*p,q,vec2(.5*(1.-p))*gW,0.,m,st,sk,ln);
     float t=trails(vec3(dir*2.8,.4),lr-uT*1.9);c+=uTint*t*hump*.85*smoothstep(.03,.4,r);c+=uTint*exp(-abs(d)*(11.-4.*e))*(.35+1.1*st)*.8*hump;}
   else if(uKind==2){float R=pow(e,1.6)*rmax*1.7;
@@ -592,10 +596,11 @@ void main(){vec2 u=gl_FragCoord.xy/uRes;vec2 asp=vec2(uRes.x/uRes.y,1.);gAsp=asp
     /* the pull: the outgoing picture is drawn out of the eye and past us, hardest at the centre; the incoming one wells up
        from a point in the eye and settles. Leaving a still scene it starts from rest, leaving a warp it is already moving */
     float rn=r/rmax,po=uInv>.5?e*(.30+.45*e+.25*e*e):e*e*(.60+.40*e),pi_=y*y*(.35+.65*y);float zmo=exp(-3.8*po)*pow(rn+.02,1.6*po),zmi=exp(2.8*pi_)*pow(rn+.02,-.70*pi_);
-    vec2 ko=mat2(co,no,-no,co)*q*zmo,ki=mat2(ci,ni,-ni,ci)*qa*zmi;
+    /* out of a corkscrew the pull runs along the spirals, not straight out: across them it would look like turning back */
+    float kr=uTw.x*uInv;vec2 qo=kr==0.?q*zmo:rt(q,kr*(log(4.*r+1.)-log(4.*r*zmo+1.)))*zmo;vec2 ko=mat2(co,no,-no,co)*qo,ki=mat2(ci,ni,-ni,ci)*qa*zmi;
     float sa=an+A+uSpin*(wd+uTw.y)*uInv;
-    vec2 sd=vec2(cos(sa),sin(sa));float s2=smoothstep(.24,.76,texture(uNoise,vec3(sd*3.4,.52)).a*.6+texture(uNoise,vec3(sd*1.5,.12)).g*.4);
-    float n=texture(uNoise,vec3(sd*.7,r*.5-uT*.25)).r,arms=.5+.5*sin(sa*3.+n*3.);float d=r-R*(.72+.35*arms*n+.25*n+(s2-.5)*.30);
+    vec2 sd=vec2(cos(sa),sin(sa));float s2=smoothstep(.24,.76,tn(vec3(sd*3.4,.52)).a*.6+tn(vec3(sd*1.5,.12)).g*.4);
+    float n=tn(vec3(sd*.7,r*.5-uT*.25)).r,arms=.5+.5*sin(sa*3.+n*3.);float d=r-R*(.72+.35*arms*n+.25*n+(s2-.5)*.30);
     float in_=smoothstep(.10,-.06,d);vec2 zo=vec2(.80*e*(2.-e)),zi=vec2(-.95*y*(2.-y));vec3 a=vec3(0.),b=vec3(0.);float ch=.004*hump;
     if(uInv>.5){if(in_<.998)a=smear(uW,ko,so*uSpin,zo,ch,s2,sk,ln);if(in_>.002)b=smear(uA,ki,si*uSpin,zi,ch,s2,sk,vec2(0.));}
     else{if(in_<.998)a=smear(uA,ko,so*uSpin,zo,ch,s2,sk,vec2(0.));if(in_>.002)b=smear(uW,ki,si*uSpin,zi,ch,s2,sk,ln);}c=mix(a,b,in_);
@@ -609,17 +614,17 @@ void main(){vec2 u=gl_FragCoord.xy/uRes;vec2 asp=vec2(uRes.x/uRes.y,1.);gAsp=asp
   else if(uKind==4){float a=.92*smoothstep(0.,.55,p),b=.85*smoothstep(1.,.45,p);float m=smoothstep(.38,.68,p);c=both(qa,vec2(a)*gA,.05*p,q,vec2(b)*gW,.05*(1.-p),m,st,sk,ln);
     float v=lr-uT*1.3;vec3 t=vec3(trails(vec3(dir*2.2,.2),v),trails(vec3(dir*2.2,.2),v+.22),trails(vec3(dir*2.2,.2),v+.44));
     vec3 h=.5+.5*cos(TAU*(vec3(0.,.33,.67)+r*.7-e*1.5+st*.35));c*=mix(vec3(1.),h*(.45+1.25*st),hump*.6);c+=t*hump*.95*smoothstep(.03,.4,r)+uTint*exp(-r*3.5)*hump*.3;}
-  else if(uKind==5){float s=max(1.-smoothstep(0.,.56,p),.0);float y=q.y/max(s,.004);float lane=smoothstep(.24,.76,texture(uNoise,vec3(y*2.1,.3,.6)).a*.6+texture(uNoise,vec3(q.y*3.1,.7,.2)).g*.4);
+  else if(uKind==5){float s=max(1.-smoothstep(0.,.56,p),.0);float y=q.y/max(s,.004);float lane=smoothstep(.24,.76,tn(vec3(y*2.1,.3,.6)).a*.6+tn(vec3(q.y*3.1,.7,.2)).g*.4);
     /* squeezed one way means drawn out the other: every line smears sideways */
     vec2 k=vec2(q.x*(1.-gA*.25*(1.-s)),y);float in_=step(abs(y+uFo.y),1.)*step(.006,s);float op=smoothstep(.5,1.,p)*(1.+abs(uFo.y));float wy=smoothstep(op*1.25+.004,op*1.25-.12*op-.004,abs(q.y))*step(.5,p);
     float pull=.85*smoothstep(0.,.45,p)*sk;if(in_>.5)c=smear(uA,k,0.,vec2(pull*gA,0.),.004*p,lane,sk,vec2(0.));else c=smear(uW,q,0.,vec2(.80*max(1.-op,0.)*sk,.06*(1.-p))*gW,0.,lane,sk,vec2(0.))*mix(.10*smoothstep(0.,.25,p),1.,wy);
     float t=trails(vec3(q.y*2.6,.4,.3),abs(q.x)*.8-uT*1.8)+.6*trails(vec3(y*1.6,.9,.1),abs(q.x)*.6-uT*1.2)*in_;c+=uTint*t*hump*.85*(.25+.75*exp(-abs(q.y)*2.2));
     float ln=exp(-abs(q.y)*mix(14.,90.,hump))*smoothstep(.25,.52,p)*smoothstep(.95,.55,p);c+=uTint*ln*3.*exp(-abs(q.x)*.35);
     float eg=exp(-abs(abs(y+uFo.y)-1.)*s*30.)*step(.02,p)*step(p,.56);c+=uTint*eg*.5*p;}
-  else{float n=texture(uNoise,vec3(q*.32,uT*.05)).r*.78+texture(uNoise,vec3(q*.8,uT*.08)).g*.22;n+=(r/rmax-.5)*.32;float th=mix(-.05,1.15,e);/* opens at the centre and burns outward */float d=n-th*.95+.02;
+  else{float n=tn(vec3(q*.32,uT*.05)).r*.78+tn(vec3(q*.8,uT*.08)).g*.22;n+=(r/rmax-.5)*.32;float th=mix(-.05,1.15,e);/* opens at the centre and burns outward */float d=n-th*.95+.02;
     float in_=smoothstep(.015,-.015,d);float m=uInv>.5?1.-in_:in_;c=two(qa,.15*p,.004*p,q,.15*(1.-p),0.,m,ln);
     /* the front is measured in pixels, not in noise units, so it stays one thin line instead of flooding wherever the noise is flat */
-    float px=abs(d)/max(length(vec2(dFdx(d),dFdy(d))),2e-4)*1080./uRes.y;float on=smoothstep(0.,.08,p)*smoothstep(1.,.92,p);float vr=texture(uNoise,vec3(q*1.7,uT*.35)).g;
+    float px=abs(d)/max(length(vec2(dFdx(d),dFdy(d))),2e-4)*1080./uRes.y;float on=smoothstep(0.,.08,p)*smoothstep(1.,.92,p);float vr=tn(vec3(q*1.7,uT*.35)).g;
     c*=1.-.72*on*exp(-px*.10);c+=on*(uB1*exp(-px*px*.16)*(1.1+1.1*vr)+uB2*exp(-px*.17)*(.25+.75*vr)*(d*(uInv>.5?-1.:1.)>0.?.75:.22));}
   o=vec4(c,1.);}
 `;
