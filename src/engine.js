@@ -762,6 +762,18 @@
             flash: smooth(0, GONE, a) * Math.exp(-Math.max(0, a - GONE) * 3.2),
             glow: Math.exp(-a / 17) * (1 - smooth(BOOM * 0.7, BOOM, a)),
           };
+    /* and the wave it sends out through space itself, a seconds in: how far out the front is, in radii of the station, how
+       strong, and how much the space round the fire is still bent. It overtakes the fire and has left the picture after
+       three or four seconds; the bend dies away behind it */
+    const ripple = (a) => ({
+      r: 0.7 + 1.6 * a,
+      k:
+        smooth(0, 0.25, a) *
+        (1 + 0.4 * smooth(0.6, 1.5, a)) *
+        Math.exp(-a / 5) *
+        (1 - smooth(5, 7, a)),
+      well: 0.34 * smooth(0.1, 1.2, a) * Math.exp(-a / 3.5) * (1 - smooth(8, 12, a)),
+    });
     const mouth = (fx, t) => {
       const x = clamp((t - fx.at) / (fx.open ? OPENS : SHUTS), 0, 1),
         s = 1 - Math.pow(1 - x, 2);
@@ -1532,6 +1544,8 @@
         Z = e.map((x, i) => -x * sa + f[i] * ca);
       return { X, Z, rot: [X[0], n[0], Z[0], X[1], n[1], Z[1], X[2], n[2], Z[2]] };
     };
+    let wave =
+      null; /* what bends the picture in finish(), if the place just drawn has such a thing */
     function drawLocation(w, t, travel, stretch, sway, fo) {
       const hump = clamp(Math.abs(stretch[0]), 0, 1);
       /* on a trench run, and after it, the run says where we are */
@@ -1878,6 +1892,23 @@
           quad();
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       }
+      const mid = boom && toView(sub(base.pos, cam)),
+        rip = mid && mid[2] < -0.1 && ripple(ba),
+        calm = cfg.calm ? 0.6 : 1,
+        on = 1 - smooth(0.05, 0.4, hump),
+        scale = rip && base.r / -mid[2] / tan[1];
+      wave =
+        rip && (rip.k + rip.well) * on > 0.001
+          ? {
+              uWave: [
+                mid[0] / -mid[2] / tan[1],
+                mid[1] / -mid[2] / tan[1],
+                rip.r * scale,
+                rip.k * calm * on,
+              ],
+              uWell: [rip.well * calm * on, boom.gas * 1.5 * scale, cfg.calm ? 0 : 1],
+            }
+          : null;
       if (boom) {
         const p = base,
           b = w.bodies[0],
@@ -2194,6 +2225,8 @@
         uT: t,
         uBl: 0.24,
         uFade: fade,
+        uWave: (src !== T.warp && wave && wave.uWave) || [0, 0, 0, 0],
+        uWell: (src !== T.warp && wave && wave.uWell) || [0, 1, 0],
       });
       full();
     }
@@ -2246,6 +2279,7 @@
     /* ---- one frame from explicit state: the director and the tests both go through here ---- */
     function draw(s) {
       size();
+      wave = null;
       if (s.phase === 'warp') {
         drawWarp(s.warp, s.wt, s.age, s.hue, s.seed, s.fl, 1, s.dim, s.way);
         finish(T.warp, s.wt, s.fade);

@@ -8,16 +8,17 @@
    that. Near the surface a few thousand boxes join it, placed by the vertex shader round a trench 2 units wide. No textures,
    no buffers.
 
-   Round its middle the station has a wide groove, a sunken belt 40 units across and 43 deep, and the trench runs down the
+   Round its middle the station has a wide groove, a sunken belt 39 units across and 14 deep, and the trench runs down the
    centre of the belt's floor. R is the radius of that floor, HULL the one of the hull on either side, which is the radius the
-   engine knows. So the run dives into the belt first and into the trench after that.
+   engine knows. So the run dives into the belt first and into the trench after that. From inside the trench its own walls hide
+   the belt's: any deeper and the upper edges of the belt would stand over them.
 
    Scale: the station is 160 km across, so a unit is about 53 metres and the trench 105. Speeds have a top that nothing
    passes, VTOP out in space and CRUISE near the surface (about 265 metres a second), or it would shrink to a model.
    y is height over the belt's floor, x across the trench, s along it. */
 (function () {
   const R = 1500,
-    HULL = R / 0.972, // the groove of the station in objects.js: this deep, and this share of the hull's radius to either side
+    HULL = R / 0.9905, // the groove of the station in objects.js: this deep, and this share of the hull's radius to either side
     BELT = 0.013 * HULL,
     FLOOR = -1.7,
     GAP = 10,
@@ -87,12 +88,12 @@ float hull(vec3 p,vec3 d,float px,float g,inout vec3 n,out vec3 al,out vec3 lit,
   vec3 C=p-DD*1.28;float dk=length(C)-.46;if(dk<0.&&r>.999){vec3 q=(C-2.*dot(C,d)*d);q=C+d*(-dot(C,d)+sqrt(max(dot(C,d)*dot(C,d)-dot(C,C)+.2116,0.)));q=normalize(q);n=-q;
     float a=acos(clamp(dot(q,-DD/length(DD)),-1.,1.)),rg=smoothstep(.40,.47,abs(fract(a*7.)-.5));vec3 u=normalize(cross(DD,vec3(0.,1.,0.))),v=cross(DD,u);float sp=abs(fract(atan(dot(q,u),dot(q,v))/TAU*8.)-.5);
     al=vec3(.23,.235,.245)*(1.-.45*rg)*(.8+.3*smoothstep(.02,.05,sp));em=vec3(.25,1.2,.45)*smoothstep(.10,.03,a)*1.3;return 1.;}
-  float in_=step(r,.992),gr=mix(1.,mix(.35,1.,smoothstep(0.,.009,.013-abs(p.y))),in_);
+  float in_=step(r,.9973),gr=mix(1.,mix(.35,1.,smoothstep(0.,.009,.013-abs(p.y))),in_);
   float la=asin(clamp(p.y/r,-1.,1.)),lo=atan(p.z,p.x),B=floor(la*23.),cw=max(cos((B+.5)/23.),.08);vec2 c1=vec2(floor(lo*cw*13.),B),f1=vec2(fract(lo*cw*13.),fract(la*23.));
   float B2=floor(la*64.),cw2=max(cos((B2+.5)/64.),.08);vec2 c2=vec2(floor(lo*cw2*40.),B2);float h=hs(c1+7.),h2=hs(c2+31.);
   float ln=smoothstep(.0,.035,min(min(f1.x,1.-f1.x)*.7,min(f1.y,1.-f1.y)));al=vec3(.25,.255,.27)*(.86+.15*h+.16*(h2-.5)*step(.35,h))*mix(.76,1.,ln)*(.86+.28*textureLod(uNoise,p*1.3,0.).r);
   float eq=smoothstep(.075,.03,abs(p.y));al*=mix(1.,.72+.4*step(.5,h2),eq)*mix(1.,.45,in_)*gr;
-  lit=(g<.9?lamps(vec2(lo*cw,la),px,eq)*(1.-smoothstep(.35,.9,g)):vec3(0.))+vec3(1.,.86,.58)*.007*smoothstep(.0012,.0042,px)*textureLod(uNoise,p*2.,0.).g;em=in_*gr*vec3(.9,.8,.6)*.06;return 0.;}
+  lit=(g<.9?lamps(vec2(lo*cw,la),px,eq)*(1.-smoothstep(.35,.9,g)):vec3(0.))+vec3(1.,.86,.58)*.007*smoothstep(.0012,.0042,px)*textureLod(uNoise,p*2.,0.).g;em=in_*gr*vec3(.9,.8,.6)*.018;return 0.;}
 /* the sky's own stars are faint from down here: a few more, fixed to the same sky */
 vec3 stars(vec3 d){vec2 a=d.xz/(1.+abs(d.y))*60.;vec2 id=floor(a),f=fract(a)-.5;float h=hs(id);if(h<.90)return vec3(0.);
   vec2 at=vec2(hs(id+3.),hs(id+7.))*.7-.35;float r=length(f-at)/(60.*uPx*.8)*(1.+abs(d.y))*.85,b=(h-.90)*10.;return mix(vec3(.72,.82,1.),vec3(1.,.90,.74),hs(id+11.))*b*b*1.1*exp(-r*r)*uStar;}
