@@ -110,15 +110,28 @@ test('the exported engine has its entry points', () => {
   }
 });
 
-/** An engine on a WebGL that draws nothing. frame() is one step of the loop. A program is ready as soon as it is asked for, or,
- *  with slow, that many frames later: early then holds every one the engine waited for instead of asking. */
-function fakeEngine(slow = 0, gpuMs = 0) {
+/** An engine on a WebGL that draws nothing. frame() is one step of the loop. The rest of its options go to the engine.
+ *  slow: a program is ready that many frames after it was asked for, and early holds every one the engine waited for instead.
+ *  gpuMs: what its GPU timer says about every frame; without it there is no timer.
+ *  chance: what Math.random gives while the engine is made.
+ *  sets is every uniform handed to it, in order: [name, value]. */
+function fakeEngine({ slow = 0, gpuMs = 0, chance, ...options } = {}) {
   const shaders = new Map(),
     made = [],
     used = [],
-    early = [];
+    early = [],
+    sets = [];
   let frames = 0;
   const unfinished = () => made.filter((p) => frames < p.due);
+  const note = (at, ...v) => sets.push([at, v.at(-1)?.length ? [...v.at(-1)] : v.at(-1)]);
+  const uniformsOf = (p) =>
+    (p.uniforms ??= [...p.text.matchAll(/^.*$/gm)]
+      .flatMap(([line]) => [...line.matchAll(/\buniform (?:highp |mediump )?(\w+) ([^;]+);/g)])
+      .flatMap(([, type, names]) => names.split(',').map((n) => ({ name: n.trim(), type })))
+      .map(({ name, type }) => ({
+        name,
+        type: type.replace(/^vec/, 'FLOAT_VEC').replace(/^mat/, 'FLOAT_MAT').toUpperCase(),
+      })));
   const calls = {
     getExtension: (name) => {
       if (slow && name === 'KHR_parallel_shader_compile') return { COMPLETION_STATUS_KHR: 'DONE' };
@@ -139,10 +152,17 @@ function fakeEngine(slow = 0, gpuMs = 0) {
     getProgramParameter: (p, what) => {
       if (what === 'DONE') return frames >= p.due;
       if (what === 'LINK_STATUS' && frames < p.due) early.push(p);
-      return what === 'ACTIVE_UNIFORMS' ? 0 : true;
+      return what === 'ACTIVE_UNIFORMS' ? uniformsOf(p).length : true;
     },
     getParameter: (what) => what !== 'GPU_DISJOINT_EXT' && 8192,
     getQueryParameter: (_, what) => what !== 'QUERY_RESULT' || gpuMs * 1e6,
+    getActiveUniform: (p, i) => uniformsOf(p)[i],
+    getUniformLocation: (p, name) => name,
+    uniform1f: note,
+    uniform2fv: note,
+    uniform3fv: note,
+    uniform4fv: note,
+    uniformMatrix3fv: note,
     checkFramebufferStatus: () => 'FRAMEBUFFER_COMPLETE',
     useProgram: (p) => used.push(p),
   };
@@ -159,7 +179,7 @@ function fakeEngine(slow = 0, gpuMs = 0) {
     removeEventListener() {},
   };
   let step = null,
-    now = performance.now();
+    now = 1000;
   Object.assign(globalThis, {
     document: { addEventListener() {}, removeEventListener() {} },
     requestAnimationFrame: (f) => ((step = f), 1),
@@ -167,9 +187,20 @@ function fakeEngine(slow = 0, gpuMs = 0) {
     devicePixelRatio: 1,
   });
   globalThis.window ??= globalThis;
-  const engine = WarpEngine.create(canvas, {});
+  /* the engine starts its clock itself, and its chances from one number */
+  const { random } = Math,
+    clock = performance.now;
+  Math.random = () => chance ?? random();
+  const engine = WarpEngine.create(canvas, options);
+  Math.random = random;
+  const { start } = engine;
+  engine.start = () => {
+    performance.now = () => now;
+    start();
+    performance.now = clock;
+  };
   const frame = () => (frames++, step((now += 1000 / 60)));
-  return { engine, made, used, early, unfinished, frame };
+  return { engine, made, used, early, unfinished, sets, frame };
 }
 
 test('every transition is a program of its own, and none is missing when a jump needs it', () => {
@@ -210,7 +241,7 @@ test('every transition is a program of its own, and none is missing when a jump 
 
 test('shaders are compiled a few at a time, the first picture waits for five, and no frame waits for one', () => {
   for (const reduce of [false, true]) {
-    const { engine, made, early, unfinished, frame } = fakeEngine(7);
+    const { engine, made, early, unfinished, frame } = fakeEngine({ slow: 7 });
     assert.equal(made.length, 0, 'compiled before the first frame');
     Object.assign(engine.cfg, { warpDur: 0.1, hold: 0.1, reduce });
     engine.start();
@@ -242,7 +273,7 @@ test('a slow GPU gets smaller transitions, a fast one the same, and Auto does no
     [40, true],
     [1, false],
   ]) {
-    const { engine, frame } = fakeEngine(0, ms);
+    const { engine, frame } = fakeEngine({ gpuMs: ms });
     /* what the picture measures is in res() only after it has been drawn */
     const lines = () => engine.res()[1];
     Object.assign(engine.cfg, { warpDur: 2, hold: 1, kind: 'ringed', warp: 'starlines' });
@@ -268,7 +299,7 @@ test('a slow GPU gets smaller transitions, a fast one the same, and Auto does no
 });
 
 test('Auto steps down for a dear place on the way there, and is back at the next one', () => {
-  const { engine, frame } = fakeEngine(0, 12);
+  const { engine, frame } = fakeEngine({ gpuMs: 12 });
   Object.assign(engine.cfg, { warpDur: 1, hold: 0.5, kind: 'ringed', warp: 'starlines' });
   engine.start();
   const tiers = [];
@@ -290,6 +321,156 @@ test('a picture is left out of a transition only while nothing of it shows', () 
     const m = part?.match(/^\{.*?float m=smoothstep\(([.\d]+),([.\d]+),p\)/);
     assert.deepEqual(swap?.map(short), m ? [m[1], m[2]] : undefined, id);
   }
+});
+
+/** Jumps for so many seconds, and everything that was drawn with. act is called before each frame. */
+function flySeconds(seconds, chance, cfg, act = () => {}) {
+  const { engine, sets, frame } = fakeEngine({ chance });
+  Object.assign(engine.cfg, { hold: 1 }, cfg);
+  engine.start();
+  const places = new Set(),
+    jumps = new Set();
+  for (let i = 0; i < seconds * 60; i++) {
+    act(engine, i);
+    frame();
+    const { st } = engine;
+    /* the first place is made once the first programs are ready */
+    if (!st.world) continue;
+    places.add(st.world.name);
+    jumps.add([st.warp.id, st.enter, st.exit, st.hue, st.seed, st.v0].join(' '));
+  }
+  const all = (name) => sets.filter(([k]) => k === name).map(([, v]) => v);
+  return { engine, sets, all, places: [...places], jumps: [...jumps] };
+}
+
+test('every warp has a calm form, and it is never faster or brighter than the full one', () => {
+  for (const { id, calm } of WARPS) {
+    assert.equal(calm?.length, 2, id);
+    assert.ok(
+      calm.every((x) => x > 0 && x <= 1),
+      id,
+    );
+  }
+  assert.deepEqual(WARPS.find((w) => w.id === 'jumpspace').calm, [1, 1]);
+});
+
+test('with Reduce flashing off, nothing drawn knows of the calm form', () => {
+  for (const chance of [0.11, 0.52, 0.83]) {
+    const cfg = { speed: 'build', twist: 'grow' },
+      full = flySeconds(40, chance, cfg);
+    assert.ok(full.all('uDim').length > 500 && full.all('uDim').every((x) => x === 1));
+    assert.ok(full.all('uCalm').length > 100 && full.all('uCalm').every((x) => x === 0));
+    /* on and off again while no warp is in sight leaves no trace */
+    const touched = flySeconds(40, chance, cfg, ({ st, cfg }) => {
+      cfg.calm = st.phase === 'loc' && st.t > 0.2 && st.t < 0.6;
+    });
+    const same = (a, b) => a.every(([k, v], i) => k === b[i][0] && String(v) === String(b[i][1]));
+    assert.equal(touched.sets.length, full.sets.length);
+    assert.ok(same(full.sets, touched.sets), 'another picture, chance ' + chance);
+  }
+});
+
+test('calm, the same jumps to the same places are flown straight, at one speed and held back', () => {
+  for (const chance of [0.11, 0.52, 0.83]) {
+    const cfg = { speed: 'build', twist: 'grow' },
+      full = flySeconds(40, chance, cfg),
+      calm = flySeconds(40, chance, { ...cfg, calm: true }, ({ st }) => {
+        if (!st.fl || !st.warp) return;
+        assert.deepEqual(st.style, { speed: 'steady', twist: 'none' });
+        if (st.phase === 'boot' || st.phase === 'loc' || st.t === 0) return;
+        assert.ok(Math.abs(st.fl.v - Math.min(st.v0, st.warp.calm[0])) < 1e-9, st.warp.id);
+        assert.ok(Math.abs(st.dim - st.warp.calm[1]) < 1e-9, st.warp.id);
+      });
+    assert.deepEqual(calm.places, full.places);
+    assert.deepEqual(calm.jumps, full.jumps);
+    assert.ok(calm.all('uTw').every((v) => v.every((x) => x === 0)));
+    assert.ok(calm.all('uCalm').every((x) => x === 1));
+  }
+});
+
+test('calm, chance never picks the vortex into Event stream, and one chosen by hand stays', () => {
+  const ways = (calm, enter = 'random') => {
+    const seen = new Set(),
+      rest = [];
+    for (let i = 0; i < 24; i++) {
+      const { engine } = flySeconds(4, (i + 0.5) / 24, { warp: 'eventstream', calm, enter }),
+        { st } = engine;
+      assert.equal(st.warp.id, 'eventstream');
+      seen.add(st.enter);
+      rest.push([st.exit, st.hue, st.seed, st.v0]);
+    }
+    return { seen: [...seen].sort(), rest };
+  };
+  const full = ways(false),
+    calm = ways(true);
+  assert.deepEqual(full.seen, ['dissolve', 'vortex']);
+  assert.deepEqual(calm.seen, ['dissolve']);
+  assert.deepEqual(calm.rest, full.rest, 'another jump');
+  assert.deepEqual(ways(true, 'vortex').seen, ['vortex']);
+});
+
+test('Reduce flashing in the middle of a flight: no jump, and nothing turns back', () => {
+  const ways = new Set(),
+    lean = (fl, r) => fl.tw * Math.log(4 * r + 1) + fl.roll;
+  for (const twist of ['steady', 'grow', 'none'])
+    for (const chance of [0.05, 0.37, 0.52, 0.83])
+      for (const [on, off] of [
+        [60, 1e9],
+        [150, 240],
+        [390, 1e9],
+      ]) {
+        const name = twist + ' ' + chance + ' ' + on;
+        let was = null,
+          frames = 0,
+          calmed = false;
+        flySeconds(
+          18,
+          chance,
+          { speed: 'build', twist, hold: 1e9, warp: 'starlines' },
+          ({ st, cfg }) => {
+            if (st.phase === 'warp') {
+              if (st.twist) ways.add(st.spin);
+              frames++;
+              cfg.calm = frames >= on && frames < off;
+              calmed ||= cfg.calm;
+            }
+            const now = {
+              v: st.fl?.v,
+              dim: st.dim,
+              tw: st.fl?.tw,
+              fl: { ...st.fl },
+              phase: st.phase,
+            };
+            if (was && st.phase === 'warp' && was.phase === 'warp') {
+              assert.ok(Math.abs(now.v - was.v) < 0.09, name + ': speed jumps');
+              assert.ok(Math.abs(now.dim - was.dim) < 0.02, name + ': brightness jumps');
+              assert.ok(Math.abs(now.tw - was.tw) < 0.03, name + ': the twist jumps');
+              for (const r of [0, 0.3, 1, 2])
+                assert.ok(
+                  (lean(now.fl, r) - lean(was.fl, r)) * st.spin > -1e-9,
+                  name + ': turns back',
+                );
+              if (calmed && frames > on + 120)
+                assert.ok(Math.abs(now.tw) <= Math.abs(was.tw), name + ': winds again');
+            }
+            if (st.phase === 'exit' && was.phase === 'warp' && cfg.calm)
+              assert.ok(Math.abs(st.fl.tw) <= 0.02, name + ': the way out gets the twist');
+            was = now;
+          },
+        );
+        assert.ok(frames > 400, name);
+      }
+  assert.equal(ways.size, 2, 'both ways round');
+});
+
+test('the way out of a place only ever goes on, and calm it pulls less', () => {
+  const { pull } = WarpEngine;
+  for (const mild of [0, 0.4, 1])
+    for (let t = 0, was = -1; t < 2; t += 0.02) {
+      const at = pull(t, 2, mild);
+      assert.ok(at > was && at <= pull(t, 2, 0));
+      was = at;
+    }
 });
 
 test('the warp-drive licence is in a comment that minifiers keep', () => {
