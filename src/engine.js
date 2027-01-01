@@ -152,10 +152,18 @@
     const gpu = di ? gl.getParameter(di.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
     const soft = /swiftshader|llvmpipe|basic render|software/i.test(gpu);
 
-    /* ---- programs ---- */
+    /* ---- programs ----
+       Compiled a few at a time: all of them at once is a long burst of work for the browser's GPU process. What has been asked for
+       goes first (see ready), so the first picture waits for five of them only. The rest follow in the background */
+    const ATONCE = 2;
     const progs = [];
     function prog(name, vs, fs) {
-      const p = gl.createProgram();
+      const o = { name, vs, fs, p: null, u: null, ok: false, want: false };
+      progs.push(o);
+      return o;
+    }
+    function build(o) {
+      const p = (o.p = gl.createProgram());
       const mk = (t, s) => {
         const h = gl.createShader(t);
         gl.shaderSource(h, s);
@@ -163,17 +171,30 @@
         gl.attachShader(p, h);
         return h;
       };
-      const v = mk(gl.VERTEX_SHADER, vs),
-        f = mk(gl.FRAGMENT_SHADER, fs);
+      o.v = mk(gl.VERTEX_SHADER, o.vs);
+      o.f = mk(gl.FRAGMENT_SHADER, o.fs);
       gl.linkProgram(p);
-      const o = { name, p, v, f, u: null, ok: false };
-      progs.push(o);
-      return o;
     }
+    const done = (o) => !kp || gl.getProgramParameter(o.p, kp.COMPLETION_STATUS_KHR);
+    /* Once a frame. What the first picture needs is five programs, and they go together. Without the extension nobody can ask how
+       far the driver is, so after that it gets one a frame */
+    function buildSome() {
+      const todo = progs.filter((o) => !o.p).sort((a, b) => b.want - a.want);
+      if (!todo.length) return;
+      if (st.phase === 'boot') return todo.filter((o) => o.want).forEach(build);
+      const open = progs.filter((o) => o.p && !o.ok && !o.bad && !done(o)).length;
+      todo.slice(0, kp ? Math.max(0, ATONCE - open) : 1).forEach(build);
+    }
+    /* force builds it on the spot and waits for it: for the tests, which draw without the director */
     function ready(o, force) {
       if (o.ok) return true;
       if (o.bad) return false;
-      if (kp && !force && !gl.getProgramParameter(o.p, kp.COMPLETION_STATUS_KHR)) return false;
+      o.want = true;
+      if (!o.p) {
+        if (!force) return false;
+        build(o);
+      }
+      if (!force && !done(o)) return false;
       if (!gl.getProgramParameter(o.p, gl.LINK_STATUS)) {
         /* every query fails on a lost context: that is onLost's to report, not a bad shader */
         if (gl.isContextLost()) return false;
@@ -256,10 +277,8 @@
     P.rock = prog('bake:rock', F, S.FS_ROCK);
     P.cloud = prog('bake:cloud', F, S.FS_CLOUD);
     P.gas = prog('bake:gas', F, S.FS_GAS);
-    /* Each transition has a program of its own. They are made one a frame behind the first warp, so that seven of them do not
-       keep the first picture waiting. No place is arrived at before all of them are ready: see locReady */
-    const mixP = {},
-      mixProg = (id) => mixP[id] || (mixP[id] = prog('mix:' + id, F, S.FS_MIX(TR[id].k)));
+    const mixP = {};
+    for (const id in TR) mixP[id] = prog('mix:' + id, F, S.FS_MIX(TR[id].k));
     P.rayM = prog('ray:mask', F, S.FS_RAYM);
     P.rayB = prog('ray:smear', F, S.FS_RAYB);
     P.rayC = prog('ray:add', F, S.FS_RAYC);
@@ -1204,7 +1223,7 @@
           quad();
         }
       }
-      if (w.streams.length && ready(P.stream)) {
+      if (w.streams.length && ready(P.stream, true)) {
         gl.blendFunc(gl.ONE, gl.ONE);
         gl.bindVertexArray(stVao);
         for (const s of w.streams) {
@@ -1647,7 +1666,7 @@
       });
       full();
       const k = w.trail;
-      if (k && ready(P.trail)) {
+      if (k && ready(P.trail, true)) {
         /* a tighter spiral needs more pieces to stay a curve */
         const seg = k.twist || tw[0] || tw[1] ? Math.ceil(28 * Math.max(1, Math.abs(tw[0]))) : 1;
         gl.enable(gl.BLEND);
@@ -1778,7 +1797,7 @@
         fl = ex ? unwind(s.fl, u / (tr.k === 5 ? 0.45 : 0.72), hold) : s.fl;
       drawWarp(s.warp, s.wt, s.age, s.hue, s.seed, fl, ex ? smooth(0.5, 0, u) : 1);
       into(T.mix);
-      use(mixProg(s.trans), {
+      use(mixP[s.trans], {
         uA: T.scene.t,
         uW: T.warp.t,
         uNoise: noise,
@@ -1834,7 +1853,7 @@
     };
     function pickWarp() {
       /* a warp this driver will not link is skipped, also when it was the one asked for */
-      const flies = (w) => ready(warpP[w.id]) || !warpP[w.id].bad;
+      const flies = (w) => !warpP[w.id].bad;
       const asked = WARPS.find((w) => w.id === cfg.warp);
       if (asked && flies(asked)) return asked;
       bag = bag.filter(flies);
@@ -1985,28 +2004,12 @@
       }
       return true;
     }
-    const locReady = () =>
-      [
-        P.skyDraw,
-        P.star,
-        P.faint,
-        P.planet,
-        P.sun,
-        P.hole,
-        P.rocks,
-        P.stream,
-        P.vol,
-        P.blit,
-        P.flare,
-        ...Object.keys(TR).map(mixProg),
-        P.rayM,
-        P.rayB,
-        P.rayC,
-        P.rayH,
-        ...parts(st.world).map(propProg),
-      ]
-        .map((p) => ready(p) || p.bad)
-        .every(Boolean);
+    /* Every program there is, and the place's own. From a place the next jump can go through any warp and any transition, so
+       nothing may be missing by then: asked for too early, it would hold up the picture */
+    const locReady = () => {
+      parts(st.world).forEach(propProg);
+      return progs.map((p) => ready(p) || p.bad).every(Boolean);
+    };
     const essentials = [P.trail, P.down, P.up, P.post];
     const perf = { ms: 16.7, cpu: 0, gpu: null, frames: 0, slow: 0, p95: 0 };
     const hist = new Float32Array(120);
@@ -2021,23 +2024,16 @@
         x = TR[st.exit].dur;
       if (st.phase === 'boot') {
         if (essentials.some((p) => p.bad)) return fail();
-        if (essentials.map((p) => ready(p)).every(Boolean)) {
-          if (!st.warp) {
-            plan();
-            if (dead) return;
-            newWorld();
-          }
-          if (cfg.reduce) {
-            go('fadeWait');
-          } else if (ready(warpP[st.warp.id])) {
-            go('warp');
-          } else if (warpP[st.warp.id].bad) plan();
+        /* the warp is chosen at once, so that its program is among the first */
+        if (!st.warp || warpP[st.warp.id].bad) plan();
+        if (dead) return;
+        const first = cfg.reduce ? essentials : [...essentials, warpP[st.warp.id]];
+        if (first.map((p) => ready(p)).every(Boolean)) {
+          newWorld();
+          go(cfg.reduce ? 'fadeWait' : 'warp');
         }
         return;
       }
-      /* the one this jump ends with comes first */
-      const next = [st.exit, ...Object.keys(TR)].find((id) => !mixP[id]);
-      if (next) mixProg(next);
       if (st.phase === 'loc' && !st.held && (st.leave || st.t > cfg.hold) && !busy()) engage();
       else if (st.phase === 'enter' && st.t >= e) {
         newWorld();
@@ -2159,6 +2155,7 @@
       const c0 = performance.now();
       if (!paused) advance(dt);
       if (dead) return;
+      buildSome();
       if (tq) timer();
       if (tq && qs.length < 4) {
         qa = gl.createQuery();

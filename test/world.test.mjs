@@ -110,13 +110,18 @@ test('the exported engine has its entry points', () => {
   }
 });
 
-/** An engine on a WebGL that draws nothing: every program links as soon as it is asked for. frame() is one step of the loop. */
-function fakeEngine(options = {}) {
+/** An engine on a WebGL that draws nothing. frame() is one step of the loop. A program is ready as soon as it is asked for, or,
+ *  with slow, that many frames later: early then holds every one the engine waited for instead of asking. */
+function fakeEngine(slow = 0) {
   const shaders = new Map(),
     made = [],
-    used = [];
+    used = [],
+    early = [];
+  let frames = 0;
+  const unfinished = () => made.filter((p) => frames < p.due);
   const calls = {
-    getExtension: () => null,
+    getExtension: (name) =>
+      slow && name === 'KHR_parallel_shader_compile' ? { COMPLETION_STATUS_KHR: 'DONE' } : null,
     isContextLost: () => false,
     createShader: () => ({}),
     shaderSource: (shader, text) => shaders.set(shader, text),
@@ -126,7 +131,12 @@ function fakeEngine(options = {}) {
       return p;
     },
     attachShader: (p, shader) => (p.text += shaders.get(shader)),
-    getProgramParameter: (p, what) => (what === 'ACTIVE_UNIFORMS' ? 0 : true),
+    linkProgram: (p) => (p.due = frames + slow),
+    getProgramParameter: (p, what) => {
+      if (what === 'DONE') return frames >= p.due;
+      if (what === 'LINK_STATUS' && frames < p.due) early.push(p);
+      return what === 'ACTIVE_UNIFORMS' ? 0 : true;
+    },
     getParameter: () => 8192,
     checkFramebufferStatus: () => 'FRAMEBUFFER_COMPLETE',
     useProgram: (p) => used.push(p),
@@ -154,8 +164,9 @@ function fakeEngine(options = {}) {
     devicePixelRatio: 1,
   });
   globalThis.window ??= globalThis;
-  const engine = WarpEngine.create(canvas, options);
-  return { engine, made, used, frame: () => step((now += 1000 / 60)) };
+  const engine = WarpEngine.create(canvas, {});
+  const frame = () => (frames++, step((now += 1000 / 60)));
+  return { engine, made, used, early, unfinished, frame };
 }
 
 test('every transition is a program of its own, and none is missing when a jump needs it', () => {
@@ -170,7 +181,6 @@ test('every transition is a program of its own, and none is missing when a jump 
   const { engine, made, used, frame } = fakeEngine();
   const kindOf = (p) => p.text.match(/const int uKind=(\d)/)?.[1],
     mixes = () => made.filter(kindOf).map(kindOf);
-  assert.deepEqual(mixes(), [], 'they keep the first picture waiting');
   Object.assign(engine.cfg, { warpDur: 0.1, hold: 0.1 });
   engine.start();
   const seen = new Set();
@@ -193,6 +203,35 @@ test('every transition is a program of its own, and none is missing when a jump 
   }
   assert.deepEqual([...seen].sort(), ['enter', 'exit'], 'no whole jump flown');
   assert.equal(mixes().length, kinds.length);
+});
+
+test('shaders are compiled a few at a time, the first picture waits for five, and no frame waits for one', () => {
+  for (const reduce of [false, true]) {
+    const { engine, made, early, unfinished, frame } = fakeEngine(7);
+    assert.equal(made.length, 0, 'compiled before the first frame');
+    Object.assign(engine.cfg, { warpDur: 0.1, hold: 0.1, reduce });
+    engine.start();
+    let places = 0,
+      most = 0;
+    for (let i = 0; i < 6000 && places < 3; i++) {
+      const before = engine.st.phase,
+        had = made.length;
+      frame();
+      const { phase } = engine.st;
+      if (phase !== 'boot') most = Math.max(most, unfinished().length);
+      if (before === 'boot' && phase === 'warp') assert.equal(had, 5);
+      if (phase === 'loc' && before !== 'loc') {
+        places++;
+        assert.ok(
+          engine.progs.every((p) => p.ok),
+          'a place with programs still missing',
+        );
+      }
+    }
+    assert.equal(places, 3);
+    assert.ok(most <= 2, most + ' at once');
+    assert.deepEqual(early, [], 'a frame waited for a program');
+  }
 });
 
 test('the warp-drive licence is in a comment that minifiers keep', () => {
