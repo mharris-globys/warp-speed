@@ -32,6 +32,11 @@
   /* share of the quality setting's resolution. The steps past 1 are for Auto on a sharp screen with a GPU to spare */
   const TIERS = [0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.15, 1.3, 1.5, 1.7],
     SHARP = 5760000,
+    /* What a transition costs, in GPU milliseconds at 1920x1080 on an Intel UHD: it draws the place and the warp and reads both many
+       times over. Most warps and places add little, these add a lot. Another GPU is so many times faster or slower, see q.pace */
+    BOTH = 18,
+    COST = { stormfront: 10, eventstream: 9, bowshock: 5, broken: 20, disc: 13, city: 13 },
+    ROOM = 13,
     FAINT = 48000,
     TWIST = 3;
   /* the switch "Reduce flashing" where nobody has set it: off, the full effect. create(canvas, { calm: true }) starts with it on */
@@ -906,15 +911,19 @@
     /* ---- render targets ---- */
     const IF = hf ? gl.RGBA16F : gl.RGBA8,
       TY = hf ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
+    /* spare: the set of targets used before this one. A jump goes back and forth between two sizes */
     let T = null,
+      spare = null,
       W = 0,
       H = 0;
-    function target(w, h, mir) {
+    /* in a transition, where the picture is all motion, a GPU that is short of time gets colours of half the size */
+    const lean = gl.getExtension('EXT_color_buffer_float') && gl.R11F_G11F_B10F;
+    function target(w, h, mir, thin) {
       w = Math.max(2, w | 0);
       h = Math.max(2, h | 0);
       const t = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.texImage2D(gl.TEXTURE_2D, 0, IF, w, h, 0, gl.RGBA, TY, null);
+      gl.texImage2D(gl.TEXTURE_2D, 0, thin ? lean : IF, w, h, 0, thin ? gl.RGB : gl.RGBA, TY, null);
       for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER])
         gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
       for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T])
@@ -938,7 +947,25 @@
       }
       T = null;
     }
-    const q = { tier: 6, top: 6, wait: [], maxPx: 2073600, auto: true, samples: 4 };
+    const freeAll = () => {
+      freeT();
+      T = spare;
+      spare = null;
+      freeT();
+    };
+    /* pace: this GPU's time over the one in BOTH and COST. jump: in a transition, the size of its targets, 1 for the usual */
+    const q = {
+      tier: 6,
+      top: 6,
+      wait: [],
+      maxPx: 2073600,
+      auto: true,
+      samples: 4,
+      pace: null,
+      jump: null,
+      thin: false,
+      back: null /* the tier to return to after a dear place */,
+    };
     function size() {
       const r = canvas.getBoundingClientRect();
       const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -956,16 +983,22 @@
         canvas.width = w;
         canvas.height = h;
       }
-      const rw = Math.max(2, Math.round(w * Math.min(1, s))),
-        rh = Math.max(2, Math.round(h * Math.min(1, s)));
-      if (T && rw === W && rh === H) return;
-      freeT();
+      const k2 = Math.min(1, s) * (q.jump || 1),
+        rw = Math.max(2, Math.round(w * k2)),
+        rh = Math.max(2, Math.round(h * k2)),
+        thin = q.thin,
+        fits = () => T && rw === T.scene.w && rh === T.scene.h && thin === T.thin;
+      if (fits()) return;
+      [T, spare] = [spare, T];
       W = rw;
       H = rh;
+      if (fits()) return;
+      freeT();
       T = {
-        scene: target(W, H, true),
-        warp: target(W, H, true),
-        mix: target(W, H),
+        thin,
+        scene: target(W, H, true, thin),
+        warp: target(W, H, true, thin),
+        mix: target(W, H, false, thin),
         vol: target(W / 2, H / 2),
         ray: [target(W / 4, H / 4), target(W / 4, H / 4)],
         bloom: [],
@@ -991,7 +1024,7 @@
         c = gl.createRenderbuffer(),
         d = gl.createRenderbuffer();
       gl.bindRenderbuffer(gl.RENDERBUFFER, c);
-      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, IF, W, H);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, T.thin ? lean : IF, W, H);
       gl.bindRenderbuffer(gl.RENDERBUFFER, d);
       gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, gl.DEPTH_COMPONENT24, W, H);
       gl.bindFramebuffer(gl.FRAMEBUFFER, f);
@@ -1791,11 +1824,15 @@
         st = [-0.7 * v, -3.4 * v];
       } else st = [3.2 * Math.pow(u, 2.3), 3.2 * Math.pow(Math.max(0, u - 0.2), 2.3)];
       const fo = focusOf(s.warp, s.wt);
-      drawLocation(s.world, s.lt, s.travel, st, s.sway, fo);
       const tr = TR[s.trans],
-        hold = ex ? Math.log(4 * (Math.hypot(W / H, 1) * 1.08 + Math.hypot(fo[0], fo[1])) + 1) : 0,
+        /* some change from one picture to the other everywhere at once: outside that time only one of them shows */
+        [from, to] = tr.swap || [-1, 2];
+      if (p < to) drawLocation(s.world, s.lt, s.travel, st, s.sway, fo);
+      const hold = ex
+          ? Math.log(4 * (Math.hypot(W / H, 1) * 1.08 + Math.hypot(fo[0], fo[1])) + 1)
+          : 0,
         fl = ex ? unwind(s.fl, u / (tr.k === 5 ? 0.45 : 0.72), hold) : s.fl;
-      drawWarp(s.warp, s.wt, s.age, s.hue, s.seed, fl, ex ? smooth(0.5, 0, u) : 1);
+      if (p > from) drawWarp(s.warp, s.wt, s.age, s.hue, s.seed, fl, ex ? smooth(0.5, 0, u) : 1);
       into(T.mix);
       use(mixP[s.trans], {
         uA: T.scene.t,
@@ -2062,6 +2099,46 @@
         go('fadeIn');
       } else if (st.phase === 'fadeIn' && st.t >= 0.8) go('loc');
     }
+    /* A transition costs several times what comes before it, more than can be noticed in time. So its size is settled as it begins,
+       and the old one comes back when the warp takes over, or just before the place stands still */
+    const heavy = (w) =>
+        (w.volume ? 28 : w.hole ? 16 : 0) + w.props.reduce((a, p) => a + (COST[p.id] || 0), 0),
+      load = (w, warp) => BOTH + (COST[warp.id] || 1) + heavy(w),
+      share = () => Math.min(1, TIERS[q.tier]);
+    function sizeJump() {
+      const on = st.phase === 'enter' || (st.phase === 'exit' && st.t < 0.8 * TR[st.exit].dur);
+      if (!tq || !T || on === (q.jump != null)) return;
+      if (!on) {
+        q.jump = null;
+        q.thin = false;
+        perf.slow = 0;
+        return;
+      }
+      /* millions of pixels at the full share, over the two in 1920x1080 */
+      const all = (W * H) / share() ** 2 / 2073600;
+      /* before the first one all there is to go by is the warp */
+      if (q.pace == null)
+        q.pace = Math.min(
+          1.2,
+          (perf.gpu || 0) / (2 + (COST[st.warp.id] || 1)) / (all * share() ** 2),
+        );
+      if (q.auto && st.phase === 'exit') {
+        /* the step down for a dear place is made before it is reached, and is over with the next one */
+        if (q.back != null) q.tier = q.back;
+        q.back = null;
+        const dear = heavy(st.world);
+        while (dear && q.tier && (6 + dear) * q.pace * all * share() ** 2 > ROOM) {
+          q.back ??= q.tier;
+          q.tier--;
+        }
+      }
+      let ms = load(st.world, st.warp) * q.pace * all * share() ** 2;
+      q.thin = !!lean && ms > ROOM;
+      if (q.thin) ms *= 0.8;
+      q.jump = q.auto
+        ? clamp(Math.floor(Math.sqrt(ROOM / ms) * 10) / 10, Math.min(1, 0.5 / share()), 1)
+        : 1;
+    }
     function render() {
       const ph = st.phase;
       if (ph === 'boot' || ph === 'fadeWait') {
@@ -2134,6 +2211,8 @@
         if (!gl.getParameter(tq.GPU_DISJOINT_EXT)) {
           const m = gl.getQueryParameter(x, gl.QUERY_RESULT) / 1e6;
           perf.gpu = perf.gpu == null ? m : perf.gpu * 0.9 + m * 0.1;
+          /* a GPU with time to spare slows its clock, which says nothing about what it can do */
+          if (x.load && (m > ROOM || m < x.load * q.pace)) q.pace += (m / x.load - q.pace) * 0.08;
         }
         gl.deleteQuery(x);
         qs.shift();
@@ -2167,15 +2246,20 @@
           (st.phase === 'warp' || st.phase === 'fadeWait' || st.phase === 'boot')
         )
           stepBake(perf.ms < 18 && (perf.gpu == null || perf.gpu < 8) ? 3 : 1);
+        sizeJump();
         render();
       }
       if (qa) {
         gl.endQuery(tq.TIME_ELAPSED_EXT);
+        /* the middle of a transition is its dearest part, and shows how fast this GPU is */
+        const u = q.jump == null ? 0 : st.t / TR[st[st.phase]].dur;
+        if (u > 0.3 && u < 0.7)
+          qa.load = (load(st.world, st.warp) * (q.thin ? 0.8 : 1) * W * H) / 2073600;
         qs.push(qa);
         qa = null;
       }
       perf.cpu = perf.cpu * 0.94 + (performance.now() - c0) * 0.06;
-      if (q.auto && perf.frames > 90 && bake.i >= bake.total) {
+      if (q.auto && q.jump == null && perf.frames > 90 && bake.i >= bake.total) {
         const over = perf.ms > 18.2 || (perf.gpu != null && perf.gpu > 14.5);
         if (over) {
           calm = 0;
@@ -2246,7 +2330,8 @@
         q.tier = m[2];
         q.samples = m[3];
         q.wait = [];
-        freeT();
+        q.back = null;
+        freeAll();
         W = H = 0;
       },
       /* test hooks: synchronous bake and a frame at any point in any phase */
@@ -2264,7 +2349,7 @@
         raf = 0;
         document.removeEventListener('visibilitychange', shown);
         canvas.removeEventListener('webglcontextlost', lost);
-        freeT();
+        freeAll();
         const l = gl.getExtension('WEBGL_lose_context');
         if (l) l.loseContext();
       },
@@ -2278,7 +2363,7 @@
       e.preventDefault();
       if (dead) return;
       dead = true;
-      T = null; /* its targets went with the context */
+      T = spare = null; /* their targets went with the context */
       cancelAnimationFrame(raf);
       raf = 0;
       if (opts.onLost) opts.onLost();

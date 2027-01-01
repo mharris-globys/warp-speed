@@ -112,7 +112,7 @@ test('the exported engine has its entry points', () => {
 
 /** An engine on a WebGL that draws nothing. frame() is one step of the loop. A program is ready as soon as it is asked for, or,
  *  with slow, that many frames later: early then holds every one the engine waited for instead of asking. */
-function fakeEngine(slow = 0) {
+function fakeEngine(slow = 0, gpuMs = 0) {
   const shaders = new Map(),
     made = [],
     used = [],
@@ -120,8 +120,12 @@ function fakeEngine(slow = 0) {
   let frames = 0;
   const unfinished = () => made.filter((p) => frames < p.due);
   const calls = {
-    getExtension: (name) =>
-      slow && name === 'KHR_parallel_shader_compile' ? { COMPLETION_STATUS_KHR: 'DONE' } : null,
+    getExtension: (name) => {
+      if (slow && name === 'KHR_parallel_shader_compile') return { COMPLETION_STATUS_KHR: 'DONE' };
+      if (gpuMs && name === 'EXT_disjoint_timer_query_webgl2')
+        return { TIME_ELAPSED_EXT: 'TIME_ELAPSED_EXT', GPU_DISJOINT_EXT: 'GPU_DISJOINT_EXT' };
+      return null;
+    },
     isContextLost: () => false,
     createShader: () => ({}),
     shaderSource: (shader, text) => shaders.set(shader, text),
@@ -137,7 +141,8 @@ function fakeEngine(slow = 0) {
       if (what === 'LINK_STATUS' && frames < p.due) early.push(p);
       return what === 'ACTIVE_UNIFORMS' ? 0 : true;
     },
-    getParameter: () => 8192,
+    getParameter: (what) => what !== 'GPU_DISJOINT_EXT' && 8192,
+    getQueryParameter: (_, what) => what !== 'QUERY_RESULT' || gpuMs * 1e6,
     checkFramebufferStatus: () => 'FRAMEBUFFER_COMPLETE',
     useProgram: (p) => used.push(p),
   };
@@ -146,12 +151,10 @@ function fakeEngine(slow = 0) {
     get: (o, k) => o[k] ?? (/^[A-Z]/.test(k) ? k : () => ({})),
   });
   const canvas = {
-    width: 320,
-    height: 180,
-    clientWidth: 320,
-    clientHeight: 180,
+    width: 1920,
+    height: 1080,
     getContext: () => gl,
-    getBoundingClientRect: () => ({ left: 0, top: 0, width: 320, height: 180 }),
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 1920, height: 1080 }),
     addEventListener() {},
     removeEventListener() {},
   };
@@ -231,6 +234,61 @@ test('shaders are compiled a few at a time, the first picture waits for five, an
     assert.equal(places, 3);
     assert.ok(most <= 2, most + ' at once');
     assert.deepEqual(early, [], 'a frame waited for a program');
+  }
+});
+
+test('a slow GPU gets smaller transitions, a fast one the same, and Auto does not step down in one', () => {
+  for (const [ms, smaller] of [
+    [40, true],
+    [1, false],
+  ]) {
+    const { engine, frame } = fakeEngine(0, ms);
+    /* what the picture measures is in res() only after it has been drawn */
+    const lines = () => engine.res()[1];
+    Object.assign(engine.cfg, { warpDur: 2, hold: 1, kind: 'ringed', warp: 'starlines' });
+    engine.start();
+    let jumps = 0,
+      at = null,
+      tier = 0;
+    for (let i = 0; i < 4000 && jumps < 3; i++) {
+      const before = engine.st.phase;
+      if (before === 'loc') at = lines();
+      frame();
+      const { phase } = engine.st;
+      if (phase === 'enter') {
+        if (before !== 'enter') tier = engine.q.tier;
+        assert.equal(engine.q.tier, tier, 'stepped down in a transition');
+        if (smaller) assert.ok(lines() < at, 'the usual size at ' + ms + ' ms');
+        else assert.equal(lines(), at);
+      } else if (before === 'enter') jumps++;
+      if (phase === 'warp' || phase === 'loc') assert.equal(engine.q.jump, null, phase);
+    }
+    assert.equal(jumps, 3);
+  }
+});
+
+test('Auto steps down for a dear place on the way there, and is back at the next one', () => {
+  const { engine, frame } = fakeEngine(0, 12);
+  Object.assign(engine.cfg, { warpDur: 1, hold: 0.5, kind: 'ringed', warp: 'starlines' });
+  engine.start();
+  const tiers = [];
+  for (let i = 0; i < 4000 && tiers.length < 3; i++) {
+    const before = engine.st.phase;
+    frame();
+    if (engine.st.phase !== 'loc' || before === 'loc') continue;
+    tiers.push(engine.q.tier);
+    engine.cfg.kind = tiers.length === 1 ? 'inside' : 'ringed';
+  }
+  assert.ok(tiers[1] < tiers[0], String(tiers));
+  assert.equal(tiers[2], tiers[0]);
+});
+
+test('a picture is left out of a transition only while nothing of it shows', () => {
+  const short = (n) => String(n).replace(/^0/, '');
+  for (const [id, { k, swap }] of Object.entries(TRANSITIONS)) {
+    const part = WARP_SHADERS.FS_MIX(k).split('if(uKind==' + k + ')')[1];
+    const m = part?.match(/^\{.*?float m=smoothstep\(([.\d]+),([.\d]+),p\)/);
+    assert.deepEqual(swap?.map(short), m ? [m[1], m[2]] : undefined, id);
   }
 });
 

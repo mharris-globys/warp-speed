@@ -433,13 +433,14 @@ vec3 warp(vec2 p){vec2 v=rot(uRun.y)*p*.75,q0=vec2(0.);float z=${WAY.z.toFixed(2
   ];
   for (const w of LIST) w.fs = PRE + w.src + POST;
   window.WARPS = LIST;
-  /* kind numbers match FS_MIX. dur is seconds; every one of them runs in both directions. */
+  /* kind numbers match FS_MIX. dur is seconds; every one of them runs in both directions. swap: only the place shows up to the
+     first of these, only the warp from the second on. They match FS_MIX too */
   window.TRANSITIONS = {
-    snap: { k: 0, name: 'Snap', dur: 2.1 },
+    snap: { k: 0, name: 'Snap', dur: 2.1, swap: [0.52, 0.66] },
     tunnel: { k: 1, name: 'Tunnel rush', dur: 2.0 },
     vortex: { k: 2, name: 'Vortex', dur: 2.7 },
     shock: { k: 3, name: 'Shock ring', dur: 1.9 },
-    prism: { k: 4, name: 'Prism smear', dur: 2.4 },
+    prism: { k: 4, name: 'Prism smear', dur: 2.4, swap: [0.38, 0.68] },
     fold: { k: 5, name: 'Fold', dur: 2.0 },
     dissolve: { k: 6, name: 'Burn-through', dur: 2.4 },
   };

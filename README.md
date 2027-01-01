@@ -8,7 +8,7 @@ First-person flight through generated space scenes, with a different warp effect
 
 - 17 warp effects, 7 transitions that each run both into and out of warp, and 41 kinds of destination. Every destination is generated from a seed, so two visits to the same kind of place differ.
 - The next place is built while the warp is on screen, so arriving costs texture reads instead of noise.
-- On Auto quality the render resolution starts at 1080p, climbs toward the screen's own (up to 5.8 megapixels) while there is room, and drops as far as 40% of 1080p to hold 60 fps.
+- On Auto quality the render resolution starts at 1080p, climbs toward the screen's own (up to 5.8 megapixels) while there is room, and drops as far as 40% of 1080p to hold 60 fps. A transition draws two pictures at once, so a slow GPU gets it at a smaller size from its first frame, and the usual size back before it comes to rest.
 - With the system's reduced motion setting on, there is no flight: scenes are still and cross-fade.
 - Some scenes flash. **Reduce flashing** in the controls puts them in a calm form in which no part of the picture goes bright and dark more than three times a second. So far the trench run at the battle station has one. The switch is off at first, which a line on the picture says for a few seconds at the start, and reduced motion always turns it on. A page that embeds the engine can start with it on: `WarpEngine.create(canvas, { calm: true })`, or set `cfg.calm` at any time.
 
