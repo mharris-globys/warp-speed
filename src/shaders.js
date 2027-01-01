@@ -545,7 +545,7 @@ void main(){float x=max(abs(vP.x)-vS.x,0.);float t=clamp(vP.x/max(vS.x,.5)*.5+.5
     HEAD +
     `const int uKind=${kind};` +
     `
-uniform sampler2D uA,uW;uniform sampler3D uNoise;uniform vec2 uRes;uniform float uP,uInv,uT,uFlash;uniform vec3 uTint,uB1,uB2;uniform vec2 uFo;uniform vec3 uTw;uniform float uSpin,uWind,uHold;out vec4 o;vec2 gAsp;vec4 tn(vec3 p){return textureLod(uNoise,p,0.);}vec4 tl(sampler2D s,vec2 p){return textureLod(s,p,0.);}
+uniform sampler2D uA,uW;uniform sampler3D uNoise;uniform vec2 uRes;uniform float uP,uInv,uT,uFlash,uCalm;uniform vec3 uTint,uB1,uB2;uniform vec2 uFo;uniform vec3 uTw;uniform float uSpin,uWind,uHold;out vec4 o;vec2 gAsp;vec4 tn(vec3 p){return textureLod(uNoise,p,0.);}vec4 tl(sampler2D s,vec2 p){return textureLod(s,p,0.);}
 float S5(float z){z=clamp(z,0.,1.);return z*z*z*(z*(z*6.-15.)+10.);}
 float J(){return fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));}
 /* q is measured from the warp's vanishing point, which is not always the middle of the frame.
@@ -590,7 +590,7 @@ void main(){vec2 u=gl_FragCoord.xy/uRes;vec2 asp=vec2(uRes.x/uRes.y,1.);gAsp=asp
     /* One rotation, travelling as a wave. Every radius turns through the same total angle, the eye first and the rim last,
        so the picture starts straight, winds from the middle outward, and comes out straight again as the rim catches up.
        Nothing ever turns back. The outgoing image has turned by A, the incoming one still has A-TH to go. */
-    float TH=5.-.85*abs(uTw.z)*uInv;float x=min(r/rmax,1.);x=x*x*(3.-2.*x);float A=TH*S5((e-.36*x)/.64),Ab=TH*S5((e-.05-.36*x)/.64),y=1.-e;
+    float TH=mix(5.,3.,uCalm)-.85*abs(uTw.z)*uInv;/* uCalm: turns less, see calm in engine.js */float x=min(r/rmax,1.);x=x*x*(3.-2.*x);float A=TH*S5((e-.36*x)/.64),Ab=TH*S5((e-.05-.36*x)/.64),y=1.-e;
     float an=atan(q.y,q.x)*uSpin,to=A,ti=A-TH,so=(Ab-A)*.40,si=so;
     float co=cos(to),no=sin(to)*uSpin,ci=cos(ti),ni=sin(ti)*uSpin;
     /* the pull: the outgoing picture is drawn out of the eye and past us, hardest at the centre; the incoming one wells up

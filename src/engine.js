@@ -51,7 +51,8 @@
       twist: ['steady', 'steady'],
       both: ['build', 'steady'],
     };
-  function planFlight(w, cfg, R) {
+  /* calm: the same draws from R, so the same jump, but flown straight and at one speed */
+  function planFlight(w, cfg, R, calm) {
     const can = w.flight,
       [askS, askT] = OLD_FLIGHT[cfg.flight] || [cfg.speed, cfg.twist],
       x = R(),
@@ -83,7 +84,7 @@
       sign = Math.sign(turn),
       spin = sign || w.spin || R.sign(),
       twA = turn * 0.7;
-    return {
+    const plan = {
       style: { speed, twist },
       /* the name this had when there was one list */
       flight:
@@ -96,6 +97,8 @@
             : 'steady',
       fl: { tw: 0, roll: 0, v: v0, hand: spin },
       v0,
+      v: v0,
+      pace: w.calm || [1, 1],
       acc: speed === 'build' ? (v0 * R.r(0.45, 0.95)) / cfg.warpDur : 0,
       twist: turn,
       spin,
@@ -105,8 +108,51 @@
       twV: 0,
       twR: sign * R.r(0, 0.35) * (twist === 'grow' ? 1 : Math.min(1.5, Math.abs(turn))),
       g: 0,
+      /* for the calm form, see soften and unroll */
+      dim: 1,
+      lag: 0,
+      turn: 0,
+      lull: false,
     };
+    if (calm)
+      Object.assign(plan, {
+        style: { speed: 'steady', twist: 'none' },
+        flight: 'steady',
+        acc: 0,
+        twist: 0,
+        twA: 0,
+        twS: 0,
+        twR: 0,
+      });
+    return plan;
   }
+  /* The calm form of a warp, for the switch "Reduce flashing". Each warp names its own in warps.js, calm: the speed it is held
+     to, and how bright it is. st.calm runs from 0, the full effect, to 1 in a second when the switch is moved during a flight,
+     and both follow it. st.v goes on as the flight without the switch. At 0 every number is exactly that flight's */
+  const quiet = (st) => smooth(0, 1, st.calm || 0);
+  function soften(st) {
+    const k = quiet(st);
+    st.fl.v = k ? st.v + (Math.min(st.v0, st.pace[0]) - st.v) * k : st.v;
+    st.dim = k ? 1 + (st.pace[1] - 1) * k : 1;
+  }
+  /* Spiral arms sweeping past flash as well. So a twist that is there when the switch is moved comes out again, slowly and the way
+     it turns already: the rim stays and the middle runs on, as in unwind below. Until the next jump it does not come back.
+     turn is how fast it winds, less than 0 when it comes out */
+  const UNROLL = 0.45;
+  function unroll(st, dt) {
+    const f = st.fl,
+      left = Math.abs(f.tw),
+      most = (UNROLL / EASE) * dt,
+      brake = (st.turn * st.turn * EASE) / (2 * UNROLL),
+      want = st.phase === 'warp' && (st.turn > 0 || left > brake) ? -UNROLL : 0;
+    st.turn = clamp(want, st.turn - most, st.turn + most);
+    const now = clamp(left + st.turn * dt, 0, WOUND);
+    if (!now) st.turn = 0;
+    f.tw = st.spin * now;
+    f.roll += st.spin * Math.max(0, left - now) * (st.rim || 2.5);
+  }
+  /* how far we have pulled away from a place, t seconds into a way out of it that lasts e. Calm, what is near does not race past */
+  const pull = (t, e, mild) => 0.06 * (Math.exp((t * (8 - 3 * (mild || 0))) / e) - 1);
   function flyOn(st, dt) {
     const f = st.fl,
       w = st.phase === 'warp',
@@ -117,9 +163,16 @@
       : st.phase === 'exit'
         ? st.g
         : 0;
-    if (w) f.v = Math.min(st.v0 * 2.2, f.v + st.acc * dt);
-    if (w || st.phase === 'enter' || st.phase === 'exit') st.wt += f.v * dt;
-    if (grow) {
+    if (w) st.v = Math.min(st.v0 * 2.2, st.v + st.acc * dt);
+    soften(st);
+    if (w || st.phase === 'enter' || st.phase === 'exit') {
+      st.wt += f.v * dt;
+      st.lag += (st.v - f.v) * dt;
+    }
+    if (w && st.calm && st.twist) st.lull = true;
+    const was = f.tw;
+    if (st.lull) unroll(st, dt);
+    else if (grow) {
       /* the rate comes and goes over EASE, so the turning never starts or stops with a jerk: not at the start, not at the
          limit, and not when the way out begins, where it runs down. brake is what it still winds while it does */
       const full = Math.abs(st.twS),
@@ -130,7 +183,8 @@
       st.twV = st.spin * clamp(want, now - most, now + most);
       f.tw = clamp(f.tw + st.twV * dt, -WOUND, WOUND);
     } else f.tw = st.twA * g;
-    f.roll += st.twR * g * dt;
+    if (!st.lull && dt) st.turn = (Math.abs(f.tw) - Math.abs(was)) / dt;
+    f.roll += st.twR * g * (1 - quiet(st)) * dt;
   }
 
   function create(canvas, opts) {
@@ -1626,7 +1680,8 @@
       gl.disable(gl.BLEND);
     }
 
-    function drawWarp(w, t, age, hue, seed, fl, bend = 1) {
+    /* dim: how bright, 1 but in the calm form. way: seconds of the route flown since full warp, which is age unless that was slower */
+    function drawWarp(w, t, age, hue, seed, fl, bend = 1, dim = 1, way = age) {
       const tw = fl ? [fl.tw, fl.roll] : [0, 0],
         v = fl ? fl.v : 1;
       into(T.warp);
@@ -1642,8 +1697,9 @@
         uSeed: seed,
         uTw: tw,
         uHand: hand,
+        uDim: dim,
         uNoise: noise,
-        ...(w.path ? w.path(t, age, seed, bend) : {}),
+        ...(w.path ? w.path(t, way, seed, bend) : {}),
       });
       full();
       const k = w.trail;
@@ -1660,7 +1716,7 @@
           uSpeed: k.speed,
           uLen: k.len * clamp(v, 0.35, 2.6),
           uWidth: k.width,
-          uGain: k.gain * (0.75 + 0.25 * v),
+          uGain: k.gain * (0.75 + 0.25 * v) * dim,
           uSplit: k.split,
           uWind: [hand * k.twist, -hand * k.roll * t],
           uInner: k.inner,
@@ -1753,7 +1809,7 @@
     function draw(s) {
       size();
       if (s.phase === 'warp') {
-        drawWarp(s.warp, s.wt, s.age, s.hue, s.seed, s.fl);
+        drawWarp(s.warp, s.wt, s.age, s.hue, s.seed, s.fl, 1, s.dim, s.way);
         finish(T.warp, s.wt, s.fade);
         return;
       }
@@ -1776,7 +1832,7 @@
       const tr = TR[s.trans],
         hold = ex ? Math.log(4 * (Math.hypot(W / H, 1) * 1.08 + Math.hypot(fo[0], fo[1])) + 1) : 0,
         fl = ex ? unwind(s.fl, u / (tr.k === 5 ? 0.45 : 0.72), hold) : s.fl;
-      drawWarp(s.warp, s.wt, s.age, s.hue, s.seed, fl, ex ? smooth(0.5, 0, u) : 1);
+      drawWarp(s.warp, s.wt, s.age, s.hue, s.seed, fl, ex ? smooth(0.5, 0, u) : 1, s.dim, s.way);
       into(T.mix);
       use(mixProg(s.trans), {
         uA: T.scene.t,
@@ -1791,6 +1847,7 @@
         uHold: hold,
         uWind: s.warp.trail ? handOf(s.warp, s.fl) * s.warp.trail.twist : 0,
         uT: s.wt,
+        uCalm: s.mild || 0,
         uFlash: opts.flash == null ? 1 : opts.flash,
         uTint: s.warp.tint,
         uB1: BURN[(s.burn || 0) % BURN.length][0],
@@ -1831,6 +1888,9 @@
       seed: 0,
       since: 0,
       fade: 1,
+      calm: 0,
+      mild: 0 /* calm as it was when this way in or out began: these do not change halfway */,
+      mark: [0, 0],
     };
     function pickWarp() {
       /* a warp this driver will not link is skipped, also when it was the one asked for */
@@ -1856,11 +1916,15 @@
       st.exit = cfg.exit === 'random' ? R.pick(w.exit) : cfg.exit;
       st.hue = R.r(-w.hue, w.hue);
       st.seed = R.r(0, 40);
-      Object.assign(st, planFlight(w, cfg, R));
+      Object.assign(st, planFlight(w, cfg, R, calmed()));
       st.wt = st.seed;
       st.burn = Math.floor(R() * BURN.length);
     }
     const fly = (dt) => {
+      const to = calmed() ? 1 : 0,
+        flying = st.phase === 'enter' || st.phase === 'warp' || st.phase === 'exit';
+      st.calm = flying ? clamp(to, st.calm - dt, st.calm + dt) : to;
+      st.rim = Math.log(4 * (Math.hypot(W / H, 1) * 1.08 + 0.4) + 1);
       if (st.fl) flyOn(st, dt);
     };
     function newWorld() {
@@ -1888,6 +1952,7 @@
       st.phase = p;
       st.t = 0;
       st.leave = false;
+      if (p === 'enter' || p === 'exit') st.mild = quiet(st);
       if (opts.onPhase) opts.onPhase(p, st);
     };
     /* a place is not left while something in it is still going off, nor in the second after. The explosion holds only the
@@ -2046,6 +2111,8 @@
       } else if (
         st.phase === 'warp' &&
         (st.t >= cfg.warpDur || st.cut) &&
+        /* calm, a twist is let out first: the ways out would do it in one second */
+        !(st.lull && calmed() && Math.abs(st.fl.tw) > 0.02) &&
         bake.i >= bake.total &&
         locReady()
       ) {
@@ -2090,21 +2157,26 @@
         travel: 0,
         wt: 0,
         age: 0,
+        dim: st.dim,
+        mild: st.mild,
       };
       const settle = (s) => -300 * Math.exp(-3 * s);
       if (ph === 'enter') {
         o.phase = 'enter';
         o.u = clamp(st.t / e, 0, 1);
-        o.travel = 0.06 * (Math.exp((st.t * 8) / e) - 1);
+        o.travel = pull(st.t, e, st.mild);
         o.sway = smooth(0, 5, st.since - st.t) * (1 - smooth(0, 0.5, o.u));
         o.wt = st.wt;
         o.age = st.t - e * 0.5;
+        o.way = o.age - st.lag;
         o.trans = st.enter;
       } else if (ph === 'warp') {
         o.phase = 'warp';
         if (st.dip) o.fade = clamp(st.t / 0.8, 0, 1);
         o.wt = st.wt;
         o.age = e * 0.5 + st.t;
+        o.way = o.age - st.lag;
+        st.mark = [o.way, st.wt];
       } else if (ph === 'exit') {
         o.phase = 'exit';
         o.u = clamp(st.t / x, 0, 1);
@@ -2112,6 +2184,7 @@
         o.sway = 0;
         o.wt = st.wt;
         o.age = 9;
+        o.way = st.lag ? Math.min(9, st.mark[0] + st.wt - st.mark[1]) : 9;
         o.trans = st.exit;
       } else {
         o.phase = 'loc';
@@ -2289,5 +2362,5 @@
     canvas.addEventListener('webglcontextlost', lost);
     return api;
   }
-  window.WarpEngine = { create, planFlight, flyOn, OLD_FLIGHT, WOUND };
+  window.WarpEngine = { create, planFlight, flyOn, pull, OLD_FLIGHT, WOUND };
 })();

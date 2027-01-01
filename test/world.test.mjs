@@ -110,11 +110,22 @@ test('the exported engine has its entry points', () => {
   }
 });
 
-/** An engine on a WebGL that draws nothing: every program links as soon as it is asked for. frame() is one step of the loop. */
+/** An engine on a WebGL that draws nothing: every program links as soon as it is asked for. frame() is one step of the loop.
+ *  sets is every uniform handed to it, in order: [name, value]. */
 function fakeEngine(options = {}) {
   const shaders = new Map(),
     made = [],
-    used = [];
+    used = [],
+    sets = [];
+  const note = (at, ...v) => sets.push([at, v.at(-1)?.length ? [...v.at(-1)] : v.at(-1)]);
+  const uniformsOf = (p) =>
+    (p.uniforms ??= [...p.text.matchAll(/^.*$/gm)]
+      .flatMap(([line]) => [...line.matchAll(/\buniform (?:highp |mediump )?(\w+) ([^;]+);/g)])
+      .flatMap(([, type, names]) => names.split(',').map((n) => ({ name: n.trim(), type })))
+      .map(({ name, type }) => ({
+        name,
+        type: type.replace(/^vec/, 'FLOAT_VEC').replace(/^mat/, 'FLOAT_MAT').toUpperCase(),
+      })));
   const calls = {
     getExtension: () => null,
     isContextLost: () => false,
@@ -126,7 +137,14 @@ function fakeEngine(options = {}) {
       return p;
     },
     attachShader: (p, shader) => (p.text += shaders.get(shader)),
-    getProgramParameter: (p, what) => (what === 'ACTIVE_UNIFORMS' ? 0 : true),
+    getProgramParameter: (p, what) => (what === 'ACTIVE_UNIFORMS' ? uniformsOf(p).length : true),
+    getActiveUniform: (p, i) => uniformsOf(p)[i],
+    getUniformLocation: (p, name) => name,
+    uniform1f: note,
+    uniform2fv: note,
+    uniform3fv: note,
+    uniform4fv: note,
+    uniformMatrix3fv: note,
     getParameter: () => 8192,
     checkFramebufferStatus: () => 'FRAMEBUFFER_COMPLETE',
     useProgram: (p) => used.push(p),
@@ -146,7 +164,7 @@ function fakeEngine(options = {}) {
     removeEventListener() {},
   };
   let step = null,
-    now = performance.now();
+    now = 1000;
   Object.assign(globalThis, {
     document: { addEventListener() {}, removeEventListener() {} },
     requestAnimationFrame: (f) => ((step = f), 1),
@@ -154,8 +172,19 @@ function fakeEngine(options = {}) {
     devicePixelRatio: 1,
   });
   globalThis.window ??= globalThis;
+  /* the engine starts its clock itself, and its chances from one number */
+  const { random } = Math,
+    clock = performance.now;
+  Math.random = () => options.chance ?? random();
   const engine = WarpEngine.create(canvas, options);
-  return { engine, made, used, frame: () => step((now += 1000 / 60)) };
+  Math.random = random;
+  const { start } = engine;
+  engine.start = () => {
+    performance.now = () => now;
+    start();
+    performance.now = clock;
+  };
+  return { engine, made, used, sets, frame: () => step((now += 1000 / 60)) };
 }
 
 test('every transition is a program of its own, and none is missing when a jump needs it', () => {
@@ -193,6 +222,133 @@ test('every transition is a program of its own, and none is missing when a jump 
   }
   assert.deepEqual([...seen].sort(), ['enter', 'exit'], 'no whole jump flown');
   assert.equal(mixes().length, kinds.length);
+});
+
+/** Jumps for so many seconds, and everything that was drawn with. act is called before each frame. */
+function flySeconds(seconds, chance, cfg, act = () => {}) {
+  const { engine, sets, frame } = fakeEngine({ chance });
+  Object.assign(engine.cfg, { hold: 1 }, cfg);
+  engine.start();
+  const places = new Set(),
+    jumps = new Set();
+  for (let i = 0; i < seconds * 60; i++) {
+    act(engine, i);
+    frame();
+    const { st } = engine;
+    places.add(st.world.name);
+    jumps.add([st.warp.id, st.enter, st.exit, st.hue, st.seed, st.v0].join(' '));
+  }
+  const all = (name) => sets.filter(([k]) => k === name).map(([, v]) => v);
+  return { engine, sets, all, places: [...places], jumps: [...jumps] };
+}
+
+test('every warp has a calm form, and it is never faster or brighter than the full one', () => {
+  for (const { id, calm } of WARPS) {
+    assert.equal(calm?.length, 2, id);
+    assert.ok(
+      calm.every((x) => x > 0 && x <= 1),
+      id,
+    );
+  }
+  assert.deepEqual(WARPS.find((w) => w.id === 'jumpspace').calm, [1, 1]);
+});
+
+test('with Reduce flashing off, nothing drawn knows of the calm form', () => {
+  for (const chance of [0.11, 0.52, 0.83]) {
+    const cfg = { speed: 'build', twist: 'grow' },
+      full = flySeconds(40, chance, cfg);
+    assert.ok(full.all('uDim').length > 500 && full.all('uDim').every((x) => x === 1));
+    assert.ok(full.all('uCalm').length > 100 && full.all('uCalm').every((x) => x === 0));
+    /* on and off again while no warp is in sight leaves no trace */
+    const touched = flySeconds(40, chance, cfg, ({ st, cfg }) => {
+      cfg.calm = st.phase === 'loc' && st.t > 0.2 && st.t < 0.6;
+    });
+    const same = (a, b) => a.every(([k, v], i) => k === b[i][0] && String(v) === String(b[i][1]));
+    assert.equal(touched.sets.length, full.sets.length);
+    assert.ok(same(full.sets, touched.sets), 'another picture, chance ' + chance);
+  }
+});
+
+test('calm, the same jumps to the same places are flown straight, at one speed and held back', () => {
+  for (const chance of [0.11, 0.52, 0.83]) {
+    const cfg = { speed: 'build', twist: 'grow' },
+      full = flySeconds(40, chance, cfg),
+      calm = flySeconds(40, chance, { ...cfg, calm: true }, ({ st }) => {
+        if (!st.fl || !st.warp) return;
+        assert.deepEqual(st.style, { speed: 'steady', twist: 'none' });
+        if (st.phase === 'loc' || st.t === 0) return;
+        assert.ok(Math.abs(st.fl.v - Math.min(st.v0, st.warp.calm[0])) < 1e-9, st.warp.id);
+        assert.ok(Math.abs(st.dim - st.warp.calm[1]) < 1e-9, st.warp.id);
+      });
+    assert.deepEqual(calm.places, full.places);
+    assert.deepEqual(calm.jumps, full.jumps);
+    assert.ok(calm.all('uTw').every((v) => v.every((x) => x === 0)));
+    assert.ok(calm.all('uCalm').every((x) => x === 1));
+  }
+});
+
+test('Reduce flashing in the middle of a flight: no jump, and nothing turns back', () => {
+  const ways = new Set(),
+    lean = (fl, r) => fl.tw * Math.log(4 * r + 1) + fl.roll;
+  for (const twist of ['steady', 'grow', 'none'])
+    for (const chance of [0.05, 0.37, 0.52, 0.83])
+      for (const [on, off] of [
+        [60, 1e9],
+        [150, 240],
+        [390, 1e9],
+      ]) {
+        const name = twist + ' ' + chance + ' ' + on;
+        let was = null,
+          frames = 0,
+          calmed = false;
+        flySeconds(
+          18,
+          chance,
+          { speed: 'build', twist, hold: 1e9, warp: 'starlines' },
+          ({ st, cfg }) => {
+            if (st.phase === 'warp') {
+              if (st.twist) ways.add(st.spin);
+              frames++;
+              cfg.calm = frames >= on && frames < off;
+              calmed ||= cfg.calm;
+            }
+            const now = {
+              v: st.fl?.v,
+              dim: st.dim,
+              tw: st.fl?.tw,
+              fl: { ...st.fl },
+              phase: st.phase,
+            };
+            if (was && st.phase === 'warp' && was.phase === 'warp') {
+              assert.ok(Math.abs(now.v - was.v) < 0.09, name + ': speed jumps');
+              assert.ok(Math.abs(now.dim - was.dim) < 0.02, name + ': brightness jumps');
+              assert.ok(Math.abs(now.tw - was.tw) < 0.03, name + ': the twist jumps');
+              for (const r of [0, 0.3, 1, 2])
+                assert.ok(
+                  (lean(now.fl, r) - lean(was.fl, r)) * st.spin > -1e-9,
+                  name + ': turns back',
+                );
+              if (calmed && frames > on + 120)
+                assert.ok(Math.abs(now.tw) <= Math.abs(was.tw), name + ': winds again');
+            }
+            if (st.phase === 'exit' && was.phase === 'warp' && cfg.calm)
+              assert.ok(Math.abs(st.fl.tw) <= 0.02, name + ': the way out gets the twist');
+            was = now;
+          },
+        );
+        assert.ok(frames > 400, name);
+      }
+  assert.equal(ways.size, 2, 'both ways round');
+});
+
+test('the way out of a place only ever goes on, and calm it pulls less', () => {
+  const { pull } = WarpEngine;
+  for (const mild of [0, 0.4, 1])
+    for (let t = 0, was = -1; t < 2; t += 0.02) {
+      const at = pull(t, 2, mild);
+      assert.ok(at > was && at <= pull(t, 2, 0));
+      was = at;
+    }
 });
 
 test('the warp-drive licence is in a comment that minifiers keep', () => {
