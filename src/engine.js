@@ -32,6 +32,11 @@
   /* share of the quality setting's resolution. The steps past 1 are for Auto on a sharp screen with a GPU to spare */
   const TIERS = [0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.15, 1.3, 1.5, 1.7],
     SHARP = 5760000,
+    /* What a transition costs, in GPU milliseconds at 1920x1080 on an Intel UHD: it draws the place and the warp and reads both many
+       times over. Most warps and places add little, these add a lot. Another GPU is so many times faster or slower, see q.pace */
+    BOTH = 18,
+    COST = { stormfront: 10, eventstream: 9, bowshock: 5, broken: 20, disc: 13, city: 13 },
+    ROOM = 13,
     FAINT = 48000,
     TWIST = 3;
   /* the switch "Reduce flashing" where nobody has set it: off, the full effect. create(canvas, { calm: true }) starts with it on */
@@ -51,7 +56,8 @@
       twist: ['steady', 'steady'],
       both: ['build', 'steady'],
     };
-  function planFlight(w, cfg, R) {
+  /* calm: the same draws from R, so the same jump, but flown straight and at one speed */
+  function planFlight(w, cfg, R, calm) {
     const can = w.flight,
       [askS, askT] = OLD_FLIGHT[cfg.flight] || [cfg.speed, cfg.twist],
       x = R(),
@@ -83,7 +89,7 @@
       sign = Math.sign(turn),
       spin = sign || w.spin || R.sign(),
       twA = turn * 0.7;
-    return {
+    const plan = {
       style: { speed, twist },
       /* the name this had when there was one list */
       flight:
@@ -96,6 +102,8 @@
             : 'steady',
       fl: { tw: 0, roll: 0, v: v0, hand: spin },
       v0,
+      v: v0,
+      pace: w.calm || [1, 1],
       acc: speed === 'build' ? (v0 * R.r(0.45, 0.95)) / cfg.warpDur : 0,
       twist: turn,
       spin,
@@ -105,8 +113,51 @@
       twV: 0,
       twR: sign * R.r(0, 0.35) * (twist === 'grow' ? 1 : Math.min(1.5, Math.abs(turn))),
       g: 0,
+      /* for the calm form, see soften and unroll */
+      dim: 1,
+      lag: 0,
+      turn: 0,
+      lull: false,
     };
+    if (calm)
+      Object.assign(plan, {
+        style: { speed: 'steady', twist: 'none' },
+        flight: 'steady',
+        acc: 0,
+        twist: 0,
+        twA: 0,
+        twS: 0,
+        twR: 0,
+      });
+    return plan;
   }
+  /* The calm form of a warp, for the switch "Reduce flashing". Each warp names its own in warps.js, calm: the speed it is held
+     to, and how bright it is. st.calm runs from 0, the full effect, to 1 in a second when the switch is moved during a flight,
+     and both follow it. st.v goes on as the flight without the switch. At 0 every number is exactly that flight's */
+  const quiet = (st) => smooth(0, 1, st.calm || 0);
+  function soften(st) {
+    const k = quiet(st);
+    st.fl.v = k ? st.v + (Math.min(st.v0, st.pace[0]) - st.v) * k : st.v;
+    st.dim = k ? 1 + (st.pace[1] - 1) * k : 1;
+  }
+  /* Spiral arms sweeping past flash as well. So a twist that is there when the switch is moved comes out again, slowly and the way
+     it turns already: the rim stays and the middle runs on, as in unwind below. Until the next jump it does not come back.
+     turn is how fast it winds, less than 0 when it comes out */
+  const UNROLL = 0.45;
+  function unroll(st, dt) {
+    const f = st.fl,
+      left = Math.abs(f.tw),
+      most = (UNROLL / EASE) * dt,
+      brake = (st.turn * st.turn * EASE) / (2 * UNROLL),
+      want = st.phase === 'warp' && (st.turn > 0 || left > brake) ? -UNROLL : 0;
+    st.turn = clamp(want, st.turn - most, st.turn + most);
+    const now = clamp(left + st.turn * dt, 0, WOUND);
+    if (!now) st.turn = 0;
+    f.tw = st.spin * now;
+    f.roll += st.spin * Math.max(0, left - now) * (st.rim || 2.5);
+  }
+  /* how far we have pulled away from a place, t seconds into a way out of it that lasts e. Calm, what is near does not race past */
+  const pull = (t, e, mild) => 0.06 * (Math.exp((t * (8 - 3 * (mild || 0))) / e) - 1);
   function flyOn(st, dt) {
     const f = st.fl,
       w = st.phase === 'warp',
@@ -117,9 +168,16 @@
       : st.phase === 'exit'
         ? st.g
         : 0;
-    if (w) f.v = Math.min(st.v0 * 2.2, f.v + st.acc * dt);
-    if (w || st.phase === 'enter' || st.phase === 'exit') st.wt += f.v * dt;
-    if (grow) {
+    if (w) st.v = Math.min(st.v0 * 2.2, st.v + st.acc * dt);
+    soften(st);
+    if (w || st.phase === 'enter' || st.phase === 'exit') {
+      st.wt += f.v * dt;
+      st.lag += (st.v - f.v) * dt;
+    }
+    if (w && st.calm && st.twist) st.lull = true;
+    const was = f.tw;
+    if (st.lull) unroll(st, dt);
+    else if (grow) {
       /* the rate comes and goes over EASE, so the turning never starts or stops with a jerk: not at the start, not at the
          limit, and not when the way out begins, where it runs down. brake is what it still winds while it does */
       const full = Math.abs(st.twS),
@@ -130,7 +188,8 @@
       st.twV = st.spin * clamp(want, now - most, now + most);
       f.tw = clamp(f.tw + st.twV * dt, -WOUND, WOUND);
     } else f.tw = st.twA * g;
-    f.roll += st.twR * g * dt;
+    if (!st.lull && dt) st.turn = (Math.abs(f.tw) - Math.abs(was)) / dt;
+    f.roll += st.twR * g * (1 - quiet(st)) * dt;
   }
 
   function create(canvas, opts) {
@@ -152,10 +211,18 @@
     const gpu = di ? gl.getParameter(di.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
     const soft = /swiftshader|llvmpipe|basic render|software/i.test(gpu);
 
-    /* ---- programs ---- */
+    /* ---- programs ----
+       Compiled a few at a time: all of them at once is a long burst of work for the browser's GPU process. What has been asked for
+       goes first (see ready), so the first picture waits for five of them only. The rest follow in the background */
+    const ATONCE = 2;
     const progs = [];
     function prog(name, vs, fs) {
-      const p = gl.createProgram();
+      const o = { name, vs, fs, p: null, u: null, ok: false, want: false };
+      progs.push(o);
+      return o;
+    }
+    function build(o) {
+      const p = (o.p = gl.createProgram());
       const mk = (t, s) => {
         const h = gl.createShader(t);
         gl.shaderSource(h, s);
@@ -163,17 +230,30 @@
         gl.attachShader(p, h);
         return h;
       };
-      const v = mk(gl.VERTEX_SHADER, vs),
-        f = mk(gl.FRAGMENT_SHADER, fs);
+      o.v = mk(gl.VERTEX_SHADER, o.vs);
+      o.f = mk(gl.FRAGMENT_SHADER, o.fs);
       gl.linkProgram(p);
-      const o = { name, p, v, f, u: null, ok: false };
-      progs.push(o);
-      return o;
     }
+    const done = (o) => !kp || gl.getProgramParameter(o.p, kp.COMPLETION_STATUS_KHR);
+    /* Once a frame. What the first picture needs is five programs, and they go together. Without the extension nobody can ask how
+       far the driver is, so after that it gets one a frame */
+    function buildSome() {
+      const todo = progs.filter((o) => !o.p).sort((a, b) => b.want - a.want);
+      if (!todo.length) return;
+      if (st.phase === 'boot') return todo.filter((o) => o.want).forEach(build);
+      const open = progs.filter((o) => o.p && !o.ok && !o.bad && !done(o)).length;
+      todo.slice(0, kp ? Math.max(0, ATONCE - open) : 1).forEach(build);
+    }
+    /* force builds it on the spot and waits for it: for the tests, which draw without the director */
     function ready(o, force) {
       if (o.ok) return true;
       if (o.bad) return false;
-      if (kp && !force && !gl.getProgramParameter(o.p, kp.COMPLETION_STATUS_KHR)) return false;
+      o.want = true;
+      if (!o.p) {
+        if (!force) return false;
+        build(o);
+      }
+      if (!force && !done(o)) return false;
       if (!gl.getProgramParameter(o.p, gl.LINK_STATUS)) {
         /* every query fails on a lost context: that is onLost's to report, not a bad shader */
         if (gl.isContextLost()) return false;
@@ -256,10 +336,8 @@
     P.rock = prog('bake:rock', F, S.FS_ROCK);
     P.cloud = prog('bake:cloud', F, S.FS_CLOUD);
     P.gas = prog('bake:gas', F, S.FS_GAS);
-    /* Each transition has a program of its own. They are made one a frame behind the first warp, so that seven of them do not
-       keep the first picture waiting. No place is arrived at before all of them are ready: see locReady */
-    const mixP = {},
-      mixProg = (id) => mixP[id] || (mixP[id] = prog('mix:' + id, F, S.FS_MIX(TR[id].k)));
+    const mixP = {};
+    for (const id in TR) mixP[id] = prog('mix:' + id, F, S.FS_MIX(TR[id].k));
     P.rayM = prog('ray:mask', F, S.FS_RAYM);
     P.rayB = prog('ray:smear', F, S.FS_RAYB);
     P.rayC = prog('ray:add', F, S.FS_RAYC);
@@ -887,15 +965,19 @@
     /* ---- render targets ---- */
     const IF = hf ? gl.RGBA16F : gl.RGBA8,
       TY = hf ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
+    /* spare: the set of targets used before this one. A jump goes back and forth between two sizes */
     let T = null,
+      spare = null,
       W = 0,
       H = 0;
-    function target(w, h, mir) {
+    /* in a transition, where the picture is all motion, a GPU that is short of time gets colours of half the size */
+    const lean = gl.getExtension('EXT_color_buffer_float') && gl.R11F_G11F_B10F;
+    function target(w, h, mir, thin) {
       w = Math.max(2, w | 0);
       h = Math.max(2, h | 0);
       const t = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.texImage2D(gl.TEXTURE_2D, 0, IF, w, h, 0, gl.RGBA, TY, null);
+      gl.texImage2D(gl.TEXTURE_2D, 0, thin ? lean : IF, w, h, 0, thin ? gl.RGB : gl.RGBA, TY, null);
       for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER])
         gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
       for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T])
@@ -919,7 +1001,25 @@
       }
       T = null;
     }
-    const q = { tier: 6, top: 6, wait: [], maxPx: 2073600, auto: true, samples: 4 };
+    const freeAll = () => {
+      freeT();
+      T = spare;
+      spare = null;
+      freeT();
+    };
+    /* pace: this GPU's time over the one in BOTH and COST. jump: in a transition, the size of its targets, 1 for the usual */
+    const q = {
+      tier: 6,
+      top: 6,
+      wait: [],
+      maxPx: 2073600,
+      auto: true,
+      samples: 4,
+      pace: null,
+      jump: null,
+      thin: false,
+      back: null /* the tier to return to after a dear place */,
+    };
     function size() {
       const r = canvas.getBoundingClientRect();
       const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -937,16 +1037,22 @@
         canvas.width = w;
         canvas.height = h;
       }
-      const rw = Math.max(2, Math.round(w * Math.min(1, s))),
-        rh = Math.max(2, Math.round(h * Math.min(1, s)));
-      if (T && rw === W && rh === H) return;
-      freeT();
+      const k2 = Math.min(1, s) * (q.jump || 1),
+        rw = Math.max(2, Math.round(w * k2)),
+        rh = Math.max(2, Math.round(h * k2)),
+        thin = q.thin,
+        fits = () => T && rw === T.scene.w && rh === T.scene.h && thin === T.thin;
+      if (fits()) return;
+      [T, spare] = [spare, T];
       W = rw;
       H = rh;
+      if (fits()) return;
+      freeT();
       T = {
-        scene: target(W, H, true),
-        warp: target(W, H, true),
-        mix: target(W, H),
+        thin,
+        scene: target(W, H, true, thin),
+        warp: target(W, H, true, thin),
+        mix: target(W, H, false, thin),
         vol: target(W / 2, H / 2),
         ray: [target(W / 4, H / 4), target(W / 4, H / 4)],
         bloom: [],
@@ -972,7 +1078,7 @@
         c = gl.createRenderbuffer(),
         d = gl.createRenderbuffer();
       gl.bindRenderbuffer(gl.RENDERBUFFER, c);
-      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, IF, W, H);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, T.thin ? lean : IF, W, H);
       gl.bindRenderbuffer(gl.RENDERBUFFER, d);
       gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, gl.DEPTH_COMPONENT24, W, H);
       gl.bindFramebuffer(gl.FRAMEBUFFER, f);
@@ -1204,7 +1310,7 @@
           quad();
         }
       }
-      if (w.streams.length && ready(P.stream)) {
+      if (w.streams.length && ready(P.stream, true)) {
         gl.blendFunc(gl.ONE, gl.ONE);
         gl.bindVertexArray(stVao);
         for (const s of w.streams) {
@@ -1626,7 +1732,8 @@
       gl.disable(gl.BLEND);
     }
 
-    function drawWarp(w, t, age, hue, seed, fl, bend = 1) {
+    /* dim: how bright, 1 but in the calm form. way: seconds of the route flown since full warp, which is age unless that was slower */
+    function drawWarp(w, t, age, hue, seed, fl, bend = 1, dim = 1, way = age) {
       const tw = fl ? [fl.tw, fl.roll] : [0, 0],
         v = fl ? fl.v : 1;
       into(T.warp);
@@ -1642,12 +1749,13 @@
         uSeed: seed,
         uTw: tw,
         uHand: hand,
+        uDim: dim,
         uNoise: noise,
-        ...(w.path ? w.path(t, age, seed, bend) : {}),
+        ...(w.path ? w.path(t, way, seed, bend) : {}),
       });
       full();
       const k = w.trail;
-      if (k && ready(P.trail)) {
+      if (k && ready(P.trail, true)) {
         /* a tighter spiral needs more pieces to stay a curve */
         const seg = k.twist || tw[0] || tw[1] ? Math.ceil(28 * Math.max(1, Math.abs(tw[0]))) : 1;
         gl.enable(gl.BLEND);
@@ -1660,7 +1768,7 @@
           uSpeed: k.speed,
           uLen: k.len * clamp(v, 0.35, 2.6),
           uWidth: k.width,
-          uGain: k.gain * (0.75 + 0.25 * v),
+          uGain: k.gain * (0.75 + 0.25 * v) * dim,
           uSplit: k.split,
           uWind: [hand * k.twist, -hand * k.roll * t],
           uInner: k.inner,
@@ -1753,7 +1861,7 @@
     function draw(s) {
       size();
       if (s.phase === 'warp') {
-        drawWarp(s.warp, s.wt, s.age, s.hue, s.seed, s.fl);
+        drawWarp(s.warp, s.wt, s.age, s.hue, s.seed, s.fl, 1, s.dim, s.way);
         finish(T.warp, s.wt, s.fade);
         return;
       }
@@ -1772,13 +1880,18 @@
         st = [-0.7 * v, -3.4 * v];
       } else st = [3.2 * Math.pow(u, 2.3), 3.2 * Math.pow(Math.max(0, u - 0.2), 2.3)];
       const fo = focusOf(s.warp, s.wt);
-      drawLocation(s.world, s.lt, s.travel, st, s.sway, fo);
       const tr = TR[s.trans],
-        hold = ex ? Math.log(4 * (Math.hypot(W / H, 1) * 1.08 + Math.hypot(fo[0], fo[1])) + 1) : 0,
+        /* some change from one picture to the other everywhere at once: outside that time only one of them shows */
+        [from, to] = tr.swap || [-1, 2];
+      if (p < to) drawLocation(s.world, s.lt, s.travel, st, s.sway, fo);
+      const hold = ex
+          ? Math.log(4 * (Math.hypot(W / H, 1) * 1.08 + Math.hypot(fo[0], fo[1])) + 1)
+          : 0,
         fl = ex ? unwind(s.fl, u / (tr.k === 5 ? 0.45 : 0.72), hold) : s.fl;
-      drawWarp(s.warp, s.wt, s.age, s.hue, s.seed, fl, ex ? smooth(0.5, 0, u) : 1);
+      if (p > from)
+        drawWarp(s.warp, s.wt, s.age, s.hue, s.seed, fl, ex ? smooth(0.5, 0, u) : 1, s.dim, s.way);
       into(T.mix);
-      use(mixProg(s.trans), {
+      use(mixP[s.trans], {
         uA: T.scene.t,
         uW: T.warp.t,
         uNoise: noise,
@@ -1791,6 +1904,7 @@
         uHold: hold,
         uWind: s.warp.trail ? handOf(s.warp, s.fl) * s.warp.trail.twist : 0,
         uT: s.wt,
+        uCalm: s.mild || 0,
         uFlash: opts.flash == null ? 1 : opts.flash,
         uTint: s.warp.tint,
         uB1: BURN[(s.burn || 0) % BURN.length][0],
@@ -1831,10 +1945,13 @@
       seed: 0,
       since: 0,
       fade: 1,
+      calm: 0,
+      mild: 0 /* calm as it was when this way in or out began: these do not change halfway */,
+      mark: [0, 0],
     };
     function pickWarp() {
       /* a warp this driver will not link is skipped, also when it was the one asked for */
-      const flies = (w) => ready(warpP[w.id]) || !warpP[w.id].bad;
+      const flies = (w) => !warpP[w.id].bad;
       const asked = WARPS.find((w) => w.id === cfg.warp);
       if (asked && flies(asked)) return asked;
       bag = bag.filter(flies);
@@ -1852,15 +1969,19 @@
       const w = pickWarp();
       if (!w) return fail();
       st.warp = w;
-      st.enter = cfg.enter === 'random' ? R.pick(w.enter) : cfg.enter;
+      st.enter = cfg.enter === 'random' ? R.pick((calmed() && w.calmEnter) || w.enter) : cfg.enter;
       st.exit = cfg.exit === 'random' ? R.pick(w.exit) : cfg.exit;
       st.hue = R.r(-w.hue, w.hue);
       st.seed = R.r(0, 40);
-      Object.assign(st, planFlight(w, cfg, R));
+      Object.assign(st, planFlight(w, cfg, R, calmed()));
       st.wt = st.seed;
       st.burn = Math.floor(R() * BURN.length);
     }
     const fly = (dt) => {
+      const to = calmed() ? 1 : 0,
+        flying = st.phase === 'enter' || st.phase === 'warp' || st.phase === 'exit';
+      st.calm = flying ? clamp(to, st.calm - dt, st.calm + dt) : to;
+      st.rim = Math.log(4 * (Math.hypot(W / H, 1) * 1.08 + 0.4) + 1);
       if (st.fl) flyOn(st, dt);
     };
     function newWorld() {
@@ -1888,6 +2009,7 @@
       st.phase = p;
       st.t = 0;
       st.leave = false;
+      if (p === 'enter' || p === 'exit') st.mild = quiet(st);
       if (opts.onPhase) opts.onPhase(p, st);
     };
     /* a place is not left while something in it is still going off, nor in the second after. The explosion holds only the
@@ -1985,28 +2107,12 @@
       }
       return true;
     }
-    const locReady = () =>
-      [
-        P.skyDraw,
-        P.star,
-        P.faint,
-        P.planet,
-        P.sun,
-        P.hole,
-        P.rocks,
-        P.stream,
-        P.vol,
-        P.blit,
-        P.flare,
-        ...Object.keys(TR).map(mixProg),
-        P.rayM,
-        P.rayB,
-        P.rayC,
-        P.rayH,
-        ...parts(st.world).map(propProg),
-      ]
-        .map((p) => ready(p) || p.bad)
-        .every(Boolean);
+    /* Every program there is, and the place's own. From a place the next jump can go through any warp and any transition, so
+       nothing may be missing by then: asked for too early, it would hold up the picture */
+    const locReady = () => {
+      parts(st.world).forEach(propProg);
+      return progs.map((p) => ready(p) || p.bad).every(Boolean);
+    };
     const essentials = [P.trail, P.down, P.up, P.post];
     const perf = { ms: 16.7, cpu: 0, gpu: null, frames: 0, slow: 0, p95: 0 };
     const hist = new Float32Array(120);
@@ -2021,23 +2127,16 @@
         x = TR[st.exit].dur;
       if (st.phase === 'boot') {
         if (essentials.some((p) => p.bad)) return fail();
-        if (essentials.map((p) => ready(p)).every(Boolean)) {
-          if (!st.warp) {
-            plan();
-            if (dead) return;
-            newWorld();
-          }
-          if (cfg.reduce) {
-            go('fadeWait');
-          } else if (ready(warpP[st.warp.id])) {
-            go('warp');
-          } else if (warpP[st.warp.id].bad) plan();
+        /* the warp is chosen at once, so that its program is among the first */
+        if (!st.warp || warpP[st.warp.id].bad) plan();
+        if (dead) return;
+        const first = cfg.reduce ? essentials : [...essentials, warpP[st.warp.id]];
+        if (first.map((p) => ready(p)).every(Boolean)) {
+          newWorld();
+          go(cfg.reduce ? 'fadeWait' : 'warp');
         }
         return;
       }
-      /* the one this jump ends with comes first */
-      const next = [st.exit, ...Object.keys(TR)].find((id) => !mixP[id]);
-      if (next) mixProg(next);
       if (st.phase === 'loc' && !st.held && (st.leave || st.t > cfg.hold) && !busy()) engage();
       else if (st.phase === 'enter' && st.t >= e) {
         newWorld();
@@ -2046,6 +2145,8 @@
       } else if (
         st.phase === 'warp' &&
         (st.t >= cfg.warpDur || st.cut) &&
+        /* calm, a twist is let out first: the ways out would do it in one second */
+        !(st.lull && calmed() && Math.abs(st.fl.tw) > 0.02) &&
         bake.i >= bake.total &&
         locReady()
       ) {
@@ -2065,6 +2166,46 @@
         st.since = 20;
         go('fadeIn');
       } else if (st.phase === 'fadeIn' && st.t >= 0.8) go('loc');
+    }
+    /* A transition costs several times what comes before it, more than can be noticed in time. So its size is settled as it begins,
+       and the old one comes back when the warp takes over, or just before the place stands still */
+    const heavy = (w) =>
+        (w.volume ? 28 : w.hole ? 16 : 0) + w.props.reduce((a, p) => a + (COST[p.id] || 0), 0),
+      load = (w, warp) => BOTH + (COST[warp.id] || 1) + heavy(w),
+      share = () => Math.min(1, TIERS[q.tier]);
+    function sizeJump() {
+      const on = st.phase === 'enter' || (st.phase === 'exit' && st.t < 0.8 * TR[st.exit].dur);
+      if (!tq || !T || on === (q.jump != null)) return;
+      if (!on) {
+        q.jump = null;
+        q.thin = false;
+        perf.slow = 0;
+        return;
+      }
+      /* millions of pixels at the full share, over the two in 1920x1080 */
+      const all = (W * H) / share() ** 2 / 2073600;
+      /* before the first one all there is to go by is the warp */
+      if (q.pace == null)
+        q.pace = Math.min(
+          1.2,
+          (perf.gpu || 0) / (2 + (COST[st.warp.id] || 1)) / (all * share() ** 2),
+        );
+      if (q.auto && st.phase === 'exit') {
+        /* the step down for a dear place is made before it is reached, and is over with the next one */
+        if (q.back != null) q.tier = q.back;
+        q.back = null;
+        const dear = heavy(st.world);
+        while (dear && q.tier && (6 + dear) * q.pace * all * share() ** 2 > ROOM) {
+          q.back ??= q.tier;
+          q.tier--;
+        }
+      }
+      let ms = load(st.world, st.warp) * q.pace * all * share() ** 2;
+      q.thin = !!lean && ms > ROOM;
+      if (q.thin) ms *= 0.8;
+      q.jump = q.auto
+        ? clamp(Math.floor(Math.sqrt(ROOM / ms) * 10) / 10, Math.min(1, 0.5 / share()), 1)
+        : 1;
     }
     function render() {
       const ph = st.phase;
@@ -2090,21 +2231,26 @@
         travel: 0,
         wt: 0,
         age: 0,
+        dim: st.dim,
+        mild: st.mild,
       };
       const settle = (s) => -300 * Math.exp(-3 * s);
       if (ph === 'enter') {
         o.phase = 'enter';
         o.u = clamp(st.t / e, 0, 1);
-        o.travel = 0.06 * (Math.exp((st.t * 8) / e) - 1);
+        o.travel = pull(st.t, e, st.mild);
         o.sway = smooth(0, 5, st.since - st.t) * (1 - smooth(0, 0.5, o.u));
         o.wt = st.wt;
         o.age = st.t - e * 0.5;
+        o.way = o.age - st.lag;
         o.trans = st.enter;
       } else if (ph === 'warp') {
         o.phase = 'warp';
         if (st.dip) o.fade = clamp(st.t / 0.8, 0, 1);
         o.wt = st.wt;
         o.age = e * 0.5 + st.t;
+        o.way = o.age - st.lag;
+        st.mark = [o.way, st.wt];
       } else if (ph === 'exit') {
         o.phase = 'exit';
         o.u = clamp(st.t / x, 0, 1);
@@ -2112,6 +2258,7 @@
         o.sway = 0;
         o.wt = st.wt;
         o.age = 9;
+        o.way = st.lag ? Math.min(9, st.mark[0] + st.wt - st.mark[1]) : 9;
         o.trans = st.exit;
       } else {
         o.phase = 'loc';
@@ -2138,6 +2285,8 @@
         if (!gl.getParameter(tq.GPU_DISJOINT_EXT)) {
           const m = gl.getQueryParameter(x, gl.QUERY_RESULT) / 1e6;
           perf.gpu = perf.gpu == null ? m : perf.gpu * 0.9 + m * 0.1;
+          /* a GPU with time to spare slows its clock, which says nothing about what it can do */
+          if (x.load && (m > ROOM || m < x.load * q.pace)) q.pace += (m / x.load - q.pace) * 0.08;
         }
         gl.deleteQuery(x);
         qs.shift();
@@ -2159,6 +2308,7 @@
       const c0 = performance.now();
       if (!paused) advance(dt);
       if (dead) return;
+      buildSome();
       if (tq) timer();
       if (tq && qs.length < 4) {
         qa = gl.createQuery();
@@ -2170,15 +2320,20 @@
           (st.phase === 'warp' || st.phase === 'fadeWait' || st.phase === 'boot')
         )
           stepBake(perf.ms < 18 && (perf.gpu == null || perf.gpu < 8) ? 3 : 1);
+        sizeJump();
         render();
       }
       if (qa) {
         gl.endQuery(tq.TIME_ELAPSED_EXT);
+        /* the middle of a transition is its dearest part, and shows how fast this GPU is */
+        const u = q.jump == null ? 0 : st.t / TR[st[st.phase]].dur;
+        if (u > 0.3 && u < 0.7)
+          qa.load = (load(st.world, st.warp) * (q.thin ? 0.8 : 1) * W * H) / 2073600;
         qs.push(qa);
         qa = null;
       }
       perf.cpu = perf.cpu * 0.94 + (performance.now() - c0) * 0.06;
-      if (q.auto && perf.frames > 90 && bake.i >= bake.total) {
+      if (q.auto && q.jump == null && perf.frames > 90 && bake.i >= bake.total) {
         const over = perf.ms > 18.2 || (perf.gpu != null && perf.gpu > 14.5);
         if (over) {
           calm = 0;
@@ -2249,7 +2404,8 @@
         q.tier = m[2];
         q.samples = m[3];
         q.wait = [];
-        freeT();
+        q.back = null;
+        freeAll();
         W = H = 0;
       },
       /* test hooks: synchronous bake and a frame at any point in any phase */
@@ -2267,7 +2423,7 @@
         raf = 0;
         document.removeEventListener('visibilitychange', shown);
         canvas.removeEventListener('webglcontextlost', lost);
-        freeT();
+        freeAll();
         const l = gl.getExtension('WEBGL_lose_context');
         if (l) l.loseContext();
       },
@@ -2281,7 +2437,7 @@
       e.preventDefault();
       if (dead) return;
       dead = true;
-      T = null; /* its targets went with the context */
+      T = spare = null; /* their targets went with the context */
       cancelAnimationFrame(raf);
       raf = 0;
       if (opts.onLost) opts.onLost();
@@ -2289,5 +2445,5 @@
     canvas.addEventListener('webglcontextlost', lost);
     return api;
   }
-  window.WarpEngine = { create, planFlight, flyOn, OLD_FLIGHT, WOUND };
+  window.WarpEngine = { create, planFlight, flyOn, pull, OLD_FLIGHT, WOUND };
 })();
