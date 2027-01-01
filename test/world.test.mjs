@@ -1155,3 +1155,29 @@ test('a battle station and a ringed station answer as before', () => {
     return;
   }
 });
+
+test('on a trench run the stars are drawn about the way the camera looks', () => {
+  /* the shader wants the axis as the camera sees it: with any other, the stars far from it pile up on a line across the sky */
+  const { engine, sets, frame } = fakeEngine();
+  Object.assign(engine.cfg, { hold: 1e9 });
+  engine.start();
+  const world = engine.load(7919, 'battle');
+  Object.assign(engine.st, { phase: 'loc', t: 0, since: 8 });
+  for (let i = 0; i < 30; i++) frame();
+  const station = world.props.find((p) => p.id === 'battle');
+  WARPRUN.start(world, station, { p: [0, 0, -0.1], yaw: 0, pitch: 0, roll: 0 }, 1);
+  const stages = new Set();
+  let drawn = 0;
+  for (let i = 0; i < 9000 && world.run.stage !== 'out'; i++) {
+    sets.length = 0;
+    frame();
+    if (world.run.k < 1) continue;
+    stages.add(world.run.stage);
+    for (const [name, axis] of sets)
+      if (name === 'uAxis') {
+        drawn++;
+        assert.ok(axis[2] < -0.999, world.run.stage + ': the axis is ' + axis);
+      }
+  }
+  assert.ok(drawn > 100 && stages.has('trench') && stages.has('end'), 'no run was flown');
+});
