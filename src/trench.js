@@ -8,11 +8,17 @@
    that. Near the surface a few thousand boxes join it, placed by the vertex shader round a trench 2 units wide. No textures,
    no buffers.
 
+   Round its middle the station has a wide groove, a sunken belt 40 units across and 43 deep, and the trench runs down the
+   centre of the belt's floor. R is the radius of that floor, HULL the one of the hull on either side, which is the radius the
+   engine knows. So the run dives into the belt first and into the trench after that.
+
    Scale: the station is 160 km across, so a unit is about 53 metres and the trench 105. Speeds have a top that nothing
    passes, VTOP out in space and CRUISE near the surface (about 265 metres a second), or it would shrink to a model.
-   y is height over the plating, x across the trench, s along it. */
+   y is height over the belt's floor, x across the trench, s along it. */
 (function () {
   const R = 1500,
+    HULL = R / 0.972, // the groove of the station in objects.js: this deep, and this share of the hull's radius to either side
+    BELT = 0.013 * HULL,
     FLOOR = -1.7,
     GAP = 10,
     JIN = 1.2,
@@ -28,7 +34,7 @@
     TL = 2, // lights that travel: a bomb of the wingmen or a torpedo each
     BLOW = 1.4, // the overload takes this long to blow the station up (OVER in engine.js)
     FALL = 0.75, // seconds a bomb takes to the floor
-    SHOT = 4, // from the first light in the dish to the overload: it charges for 3.2, then the beam stands
+    SHOT = 1.8, // from the first light in the dish to the overload: it would charge for 3.2, so it blows just before the beam leaves
     REST = 0.972; // and it blows at this part of the way back: what is left of it nobody sees
   /* Two forms of one run, for the switch "Reduce flashing" (cfg.calm in engine.js); the shaders get the same choice as uCalm.
      calm: no part of the picture goes bright and dark more than three times a second. full: the lights as the scene wants
@@ -54,7 +60,7 @@
     S.HEAD +
     `
 uniform mat3 uBasis;uniform vec2 uTan,uRes;uniform vec3 uCam,uL,uSun,uAmbC;uniform float uT,uD,uPx,uPulse,uFog,uBlur,uEnd,uBurn,uRun,uCalm;
-const float R=1500.;const vec3 FOG=vec3(.022,.040,.076),AMBER=vec3(1.,.56,.17),WHITE=vec3(.86,.93,1.),BLUE=vec3(.22,.58,1.),FIRE=vec3(2.4,.80,.16);
+const float R=1500.,RO=${HULL.toFixed(3)},DP=RO-R,BW=${BELT.toFixed(4)};const vec3 FOG=vec3(.022,.040,.076),AMBER=vec3(1.,.56,.17),WHITE=vec3(.86,.93,1.),BLUE=vec3(.22,.58,1.),FIRE=vec3(2.4,.80,.16);
 float hs(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hs(i),hs(i+vec2(1.,0.)),f.x),mix(hs(i+vec2(0.,1.)),hs(i+vec2(1.,1.)),f.x),f.y);}
 /* a small rectangle in every cell, kept as bright on average as it shrinks under a pixel; fw is how much of the surface a pixel covers */
@@ -66,27 +72,27 @@ vec3 barCol(float m,float side){return fract(sin(m*12.9898+side*4.1)*43758.5453)
 
   /* the globe */
   O.surface = {
-    vs: S.VS_FULL,
+    /* at the very back: what stands in front may be drawn first */
+    vs: S.VS_FULL.replace('0.,1.);}', '1.,1.);}'),
     fs:
       COM +
       `
-uniform float uStar,uFar,uGrow;uniform mat3 uSt;uniform highp sampler3D uNoise;out vec4 o;
+uniform float uStar,uFar,uGrow,uLow;uniform mat3 uSt;uniform highp sampler3D uNoise;out vec4 o;
 /* the station as the engine draws it (its hull() in objects.js: the same plates, the same lights, the dish, the groove), so
-   that what we take over is the picture already there. p: the place in the station's own frame, d: the ray, g: how far we
-   have come from that picture; its lights then come apart into smaller ones and go */
+   that what we take over is the picture already there. p: the place in the station's own frame, n: which way it faces, d: the
+   ray, g: how far we have come from that picture; its lights then give way to those of the plating */
 const vec3 DD=vec3(.60,.53,.60);
-float hull(vec3 p,vec3 d,float ndv,float px,float g,out vec3 al,out vec3 lit,out vec3 em,out vec3 n){n=p;em=lit=vec3(0.);
-  vec3 C=p-DD*1.28;float dk=length(C)-.46;if(dk<0.){vec3 q=(C-2.*dot(C,d)*d);q=C+d*(-dot(C,d)+sqrt(max(dot(C,d)*dot(C,d)-dot(C,C)+.2116,0.)));q=normalize(q);n=-q;
+${S.LAMPS}
+float hull(vec3 p,vec3 d,float px,float g,inout vec3 n,out vec3 al,out vec3 lit,out vec3 em){em=lit=vec3(0.);float r=length(p);
+  vec3 C=p-DD*1.28;float dk=length(C)-.46;if(dk<0.&&r>.999){vec3 q=(C-2.*dot(C,d)*d);q=C+d*(-dot(C,d)+sqrt(max(dot(C,d)*dot(C,d)-dot(C,C)+.2116,0.)));q=normalize(q);n=-q;
     float a=acos(clamp(dot(q,-DD/length(DD)),-1.,1.)),rg=smoothstep(.40,.47,abs(fract(a*7.)-.5));vec3 u=normalize(cross(DD,vec3(0.,1.,0.))),v=cross(DD,u);float sp=abs(fract(atan(dot(q,u),dot(q,v))/TAU*8.)-.5);
     al=vec3(.23,.235,.245)*(1.-.45*rg)*(.8+.3*smoothstep(.02,.05,sp));em=vec3(.25,1.2,.45)*smoothstep(.10,.03,a)*1.3;return 1.;}
-  float in_=step(abs(p.y),.013),wall=in_*step(.013,abs(p.y+d.y*.028/ndv));
-  float la=asin(clamp(p.y,-1.,1.)),lo=atan(p.z,p.x),B=floor(la*23.),cw=max(cos((B+.5)/23.),.08);vec2 c1=vec2(floor(lo*cw*13.),B),f1=vec2(fract(lo*cw*13.),fract(la*23.));
+  float in_=step(r,.992),gr=mix(1.,mix(.35,1.,smoothstep(0.,.009,.013-abs(p.y))),in_);
+  float la=asin(clamp(p.y/r,-1.,1.)),lo=atan(p.z,p.x),B=floor(la*23.),cw=max(cos((B+.5)/23.),.08);vec2 c1=vec2(floor(lo*cw*13.),B),f1=vec2(fract(lo*cw*13.),fract(la*23.));
   float B2=floor(la*64.),cw2=max(cos((B2+.5)/64.),.08);vec2 c2=vec2(floor(lo*cw2*40.),B2);float h=hs(c1+7.),h2=hs(c2+31.);
-  float ln=smoothstep(.0,.035,min(min(f1.x,1.-f1.x)*.7,min(f1.y,1.-f1.y)));al=vec3(.25,.255,.27)*(.86+.15*h+.16*(h2-.5)*step(.35,h))*mix(.76,1.,ln)*(.86+.28*texture(uNoise,p*1.3).r);
-  float eq=smoothstep(.075,.03,abs(p.y));al*=mix(1.,.72+.4*step(.5,h2),eq)*mix(1.,.45,in_)*mix(1.,.5,wall);
-  vec2 u3=vec2(lo*cw,la)*300.,c3=floor(u3),q3=abs(fract(fract(u3)*3.)-.5);float fd=smoothstep(.0042,.0012,px),w=step(.975-.05*eq,hs(c3+3.))*step(.42,hs(floor(c3/9.)+5.)),aa=px*900.*.6+.03;
-  float part=smoothstep(.27+aa,.27-aa,q3.x)*smoothstep(.20+aa,.20-aa,q3.y);w*=mix(1.,part*2.2*step(.3,hs(floor(u3*3.)+1.)),smoothstep(.0,.22,g))*(1.-smoothstep(.40,1.,g));
-  lit=vec3(1.,.86,.58)*(w*1.6*fd+.007*(1.-fd)*texture(uNoise,p*2.).g);em=in_*vec3(.9,.8,.6)*.10;return 0.;}
+  float ln=smoothstep(.0,.035,min(min(f1.x,1.-f1.x)*.7,min(f1.y,1.-f1.y)));al=vec3(.25,.255,.27)*(.86+.15*h+.16*(h2-.5)*step(.35,h))*mix(.76,1.,ln)*(.86+.28*textureLod(uNoise,p*1.3,0.).r);
+  float eq=smoothstep(.075,.03,abs(p.y));al*=mix(1.,.72+.4*step(.5,h2),eq)*mix(1.,.45,in_)*gr;
+  lit=(g<.9?lamps(vec2(lo*cw,la),px,eq)*(1.-smoothstep(.35,.9,g)):vec3(0.))+vec3(1.,.86,.58)*.007*smoothstep(.0012,.0042,px)*textureLod(uNoise,p*2.,0.).g;em=in_*gr*vec3(.9,.8,.6)*.06;return 0.;}
 /* the sky's own stars are faint from down here: a few more, fixed to the same sky */
 vec3 stars(vec3 d){vec2 a=d.xz/(1.+abs(d.y))*60.;vec2 id=floor(a),f=fract(a)-.5;float h=hs(id);if(h<.90)return vec3(0.);
   vec2 at=vec2(hs(id+3.),hs(id+7.))*.7-.35;float r=length(f-at)/(60.*uPx*.8)*(1.+abs(d.y))*.85,b=(h-.90)*10.;return mix(vec3(.72,.82,1.),vec3(1.,.90,.74),hs(id+11.))*b*b*1.1*exp(-r*r)*uStar;}
@@ -110,34 +116,49 @@ void level(vec2 q,float S,float foot,float k,float amp,vec2 sun,float lite,inout
     em+=mix(vec3(1.,.86,.58),lampCol(fract(hw*23.7)),.45)*A*w*(1.-go)*mix(lite,1.,lt.x)*4.;}
   lt=vec2(A*w,go);}
 void main(){vec2 uv=gl_FragCoord.xy/uRes*2.-1.;vec3 d=normalize(uBasis*vec3(uv*uTan,-1.));o=vec4(0.);float h=uCam.y;
-  if(h<=.02){float k=smoothstep(.02,-.03,d.y)*smoothstep(.1,-.3,h);o=vec4(FOG*k*(1.+1.6*exp(-abs(d.y)*9.)*exp(-d.x*d.x*5.))+stars(d)*(1.-k),k);return;}
-  float b=(R+h)*d.y,c=h*(2.*R+h),q=b*b-c;if(q<0.||b>0.){o=vec4(stars(d),0.);return;}float t=c/(-b+sqrt(q));vec3 H=vec3(uCam.x,R+h,0.)+d*t;vec3 n=H/R;
-  float x=R*asin(clamp(H.x/R,-1.,1.)),s=uD+R*atan(-H.z,H.y);float ndv=max(dot(n,-d),.02),foot=t*uPx/sqrt(ndv)*.8;
-  vec2 Q=vec2(x,s),sun=normalize(uL.xz*vec2(1.,-1.)+1e-4),lt=vec2(0.);float ax=abs(x),nl=max(dot(n,uL),0.);
+  /* what the ray meets. on: 0 the hull, 1 a wall of the belt, 2 the belt's floor, -1 nothing. Coming from outside it meets the
+     hull's ball first; where that is open, and from inside the belt, it goes on to the nearer of wall and floor */
+  /* low in the trench its own walls hide the belt's: a ray that meets them below the rim, which in long straight pieces dips
+     3 in 100 under the true one, needs no more than the haze */
+  int on=2;if(h<0.&&h+.05+(1.-sign(d.x)*uCam.x)/max(abs(d.x),1e-4)*(d.y+.031)<0.)on=-1;
+  float b=(R+h)*d.y+uCam.x*d.x,x2=uCam.x*uCam.x,c=(h-DP)*(R+RO+h)+x2,q=b*b-c,t=0.,edge=1.;
+  if(on==2&&c>0.){if(q<0.||b>0.)on=-1;else{t=c/(-b+sqrt(q));edge=smoothstep(0.,1.,q/(c*.004+uPx*uPx*(R+h)*(R+h)*3.));if(abs(uCam.x+d.x*t)>=BW)on=0;}}
+  if(on==2){float tw=abs(d.x)>1e-6?(sign(d.x)*BW-uCam.x)/d.x:1e9,cf=h*(2.*R+h)+x2,qf=b*b-cf,tf=h>.02&&b<0.&&qf>0.?cf/(-b+sqrt(qf)):1e9;t=min(tw,tf);
+    if(t>-b+sqrt(max(q,0.)))on=-1;else if(tw<tf)on=1;else edge*=smoothstep(0.,1.,qf/(cf*.004+uPx*uPx*(R+h)*(R+h)*3.));}
+  vec3 H=vec3(uCam.x,R+h,0.)+d*t,up=normalize(H);float v=on==0?DP:length(H)-R;if(on==1&&v<0.)on=-1;
+  if(on<0){float k=smoothstep(.02,-.03,d.y)*smoothstep(.1,-.3,h);o=vec4(FOG*k*(1.+1.6*exp(-abs(d.y)*9.)*exp(-d.x*d.x*5.))+stars(d)*(1.-k),k);return;}
+  vec3 n=on==1?vec3(-sign(d.x),0.,0.):up;bool wl=on==1,fl=on==2;float sd=sign(H.x);
+  float x=wl?sd*BW:on==0?RO*asin(clamp(H.x/RO,-1.,1.)):H.x,s=uD+R*atan(-H.z,H.y);float ndv=max(dot(n,-d),.02),foot=t*uPx/sqrt(ndv)*.8;
+  vec2 Q=wl?vec2(v+sd*777.,s):vec2(x,s),sun=normalize((wl?uL.yz:uL.xz)*vec2(1.,-1.)+1e-4),lt=vec2(0.);float ax=abs(x),nl=max(dot(n,uL),0.);
+  /* the belt lies in the shadow of the wall on the sun's side; down in it there is light enough to see by */
+  float shade=1.;if(on>0){float sl=uL.x<0.?-1.:1.,tt=(BW-sl*H.x)/max(abs(uL.x),.02),gain=tt*dot(up,uL)+tt*tt*(1.-uL.x*uL.x)/(2.*R),e=.6+foot+tt*.02;shade=mix(smoothstep(-e,e,v+gain-DP),1.,uLow*.85);}
   /* districts: plains of plate and stretches of city, lighter and darker country */
   float d1=vn(Q/410.+3.1),d2=vn(Q/97.+7.7),d3=d2*.7+d1*.3,city=max(smoothstep(.42,.62,d2*.62+d1*.38),smoothstep(70.,30.,ax));
   float F=smoothstep(0.,1.,uFar);
-  float tone=.25*(.84+.30*d1),sh=1.,lite=(.10+.90*city)*(.3+1.1*d3)*(1.+2.2*smoothstep(60.,20.,ax));vec3 em=vec3(0.);
-  level(Q,310.,foot,1.,.09,sun,lite,tone,em,sh,lt);level(Q,86.,foot,2.,mix(.10,.22,city),sun,lite,tone,em,sh,lt);level(Q,25.,foot,3.,mix(.10,.34,city),sun,lite,tone,em,sh,lt);
-  level(Q,7.6,foot,4.,mix(.10,.36,city),sun,lite,tone,em,sh,lt);level(Q,2.3,foot,5.,mix(.10,.32,city),sun,lite,tone,em,sh,lt);level(Q,.72,foot,6.,.26,sun,lite,tone,em,sh,lt);level(Q,.21,foot,7.,.20,sun,lite,tone,em,sh,lt);
+  float tone=.25*(.84+.30*d1),sh=shade,lite=(.10+.90*city)*(.3+1.1*d3)*(1.+2.2*smoothstep(60.,20.,ax))*(wl?.35:fl?.55:1.);vec3 em=vec3(0.);
+  if(!wl){level(Q,310.,foot,1.,.09,sun,lite,tone,em,sh,lt);level(Q,86.,foot,2.,mix(.10,.22,city),sun,lite,tone,em,sh,lt);}level(Q,25.,foot,3.,mix(.10,.34,city),sun,lite,tone,em,sh,lt);
+  level(Q,7.6,foot,4.,mix(.10,.36,city),sun,lite,tone,em,sh,lt);level(Q,2.3,foot,5.,mix(.10,.32,city),sun,lite,tone,em,sh,lt);level(Q,.72,foot,6.,.26,sun,lite,tone,em,sh,lt);if(!wl)level(Q,.21,foot,7.,.20,sun,lite,tone,em,sh,lt);
   vec3 em0=em;
-  /* the belt round its middle, and the groove in it: from afar a line, from near a sunken city with the trench down the centre of it */
-  tone*=mix(1.,.86,smoothstep(112.+foot,112.-foot,ax));float band=smoothstep(21.+foot,21.-foot,ax);
-  tone*=mix(1.,.52,band);float rim=exp(-pow((ax-21.)/max(.07,foot),2.))*min(1.,.07/foot);em+=AMBER*rim*1.2*step(.45,hs(vec2(floor(s/6.),sign(x))));
-  float ter=exp(-pow((ax-9.)/max(.05,foot),2.))*min(1.,.05/foot);em+=BLUE*ter*.7*step(.3,hs(vec2(floor(s/11.),7.)));
-  float tr=smoothstep(1.+foot,1.-foot,ax)*min(1.,1./foot);tone*=1.-.93*tr;sh*=1.-tr;em*=1.-tr;
+  /* darker country on either side of the belt; the belt: a sunken city, lamps along its rim and galleries along its walls, and the
+     trench down the centre of its floor */
+  tone*=mix(1.,.86,smoothstep(112.+foot,112.-foot,ax));if(on>0)tone*=.52;float rd=wl?DP-v:fl?1e3:ax-BW;
+  float rim=exp(-pow(rd/max(.07,foot),2.))*min(1.,.07/foot);em+=AMBER*rim*1.2*step(.45,hs(vec2(floor(s/6.),sd)));
+  if(wl){float g=v/DP*3.,gi=floor(g+.5),gd=(g-gi)*DP/3.,go=step(.5,gi)*step(gi,2.5);tone*=(1.-.45*exp(-v/4.))*(1.-.35*go*smoothstep(-2.5,0.,gd)*step(gd,0.)*smoothstep(3.,1.,foot));
+    em+=(gi<1.5?BLUE:AMBER)*go*exp(-pow(gd/max(.06,foot),2.))*min(1.,.06/foot)*.9*step(.35,hs(vec2(floor(s/9.),gi+sd*3.)));}
+  float ter=fl?exp(-pow((ax-9.)/max(.05,foot),2.))*min(1.,.05/foot):0.;em+=BLUE*ter*.7*step(.3,hs(vec2(floor(s/11.),7.)));if(fl)tone*=1.-.45*exp(-(BW-ax)/3.);
+  float tr=fl?smoothstep(1.+foot,1.-foot,ax)*min(1.,1./foot):0.;tone*=1.-.93*tr;sh*=1.-tr;em*=1.-tr;
   vec2 wi;float a=win(vec2(s,x),vec2(.31,.34),vec2(.035,.012),vec2(foot),wi);em+=tr*(lampCol(hs(wi))*a*step(.6,hs(wi+7.))*2.2+vec3(.25,.75,1.)*exp(-pow((ax-.11)/max(.015,foot),2.))*min(1.,.015/foot)*1.6);
   /* close by, the lamps on the ground go past in clusters: the calm form holds back the brightest so they do not flicker */
   em*=mix(1.,.7/(.7+max(em.r,max(em.g,em.b))),smoothstep(160.,60.,h)*uCalm);
   if(uBurn>0.){float far=length(vec2(x,s-uEnd));em+=FIRE*(exp(-far*far/(40.+foot*foot*4.))*3.+tr*smoothstep(uRun,uRun*.85,far)*(.5+1.6*exp(-max(uRun-far,0.)/(12.+uRun*.22))))*min(1.,uBurn*3.);}
   vec3 al=mix(vec3(1.05,1.,.93),vec3(.94,1.,1.08),d3*.6+d1*.4)*tone;vec3 amb=uAmbC*2.2+vec3(.010,.016,.028)*1.5,add=vec3(0.);
-  if(uFar>0.){em=mix(em,em0*(1.-F),F);vec3 p=uSt*n,dl=uSt*d,ea,el,ee,en;float dish=hull(p,dl,ndv,t*uPx/R,1.-F,ea,el,ee,en),k=max(F,dish);
-    float enl=max(dot(en,uSt*uL),0.);nl=mix(nl,enl,k);sh=mix(sh,1.,k);al=mix(al,ea,k);amb=mix(amb,uAmbC*(2.+1.2*en.y),k);em*=1.-dish;
-    add=el+ee*k+ea*uSun*pow(1.-max(dot(en,-dl),0.),3.)*.10*k;}
+  if(uFar>0.){em=mix(em,em0*(1.-F),F)*(1.-F);vec3 p=uSt*H/RO,dl=uSt*d,ea,el,ee,en=uSt*n;float dish=hull(p,dl,t*uPx/RO,1.-F,en,ea,el,ee),k=max(F,dish);
+    float enl=max(dot(en,uSt*uL),0.);nl=mix(nl,enl,k);sh=mix(sh,shade,k);al=mix(al,ea,k);amb=mix(amb,uAmbC*(2.+1.2*en.y),k);em*=1.-dish;
+    add=el*mix(1.,.45,smoothstep(0.,.35,nl)*shade)+ee*k+ea*uSun*pow(1.-max(dot(en,-dl),0.),3.)*.10*k;}
   vec3 col=al*(uSun*1.75*nl*sh+amb)+add;
   /* lights show most where the sun does not reach */
   col+=em*mix(1.,.30,smoothstep(0.,.35,nl)*sh);float fg=1.-exp(-uFog*t);col=mix(col,FOG,fg*.96);
-  float edge=smoothstep(0.,1.,q/(c*.004+uPx*uPx*(R+h)*(R+h)*3.));o=vec4(col*edge+stars(d)*(1.-edge),edge);}
+  o=vec4(col*edge+stars(d)*(1.-edge),edge);}
 `,
   };
 
@@ -147,7 +168,7 @@ void main(){vec2 uv=gl_FragCoord.xy/uRes*2.-1.;vec3 d=normalize(uBasis*vec3(uv*u
     pipe: 12,
     wall: 110 * 14,
     floor: 90 * 11,
-    top: 60 * 32,
+    top: 60 * 26,
     ob: SL * 16,
     tur: SL * 5,
     ship: 3 * 10,
@@ -158,7 +179,7 @@ void main(){vec2 uv=gl_FragCoord.xy/uRes*2.-1.;vec3 d=normalize(uBasis*vec3(uv*u
     vs:
       COM +
       `
-uniform vec4 uOb[${SL}],uTu[${SL}],uShip[3];uniform float uNear;out vec3 vP,vN;out float vS,vY,vA;flat out vec4 vH,vE,vG;flat out int vK;out vec2 vF;flat out vec2 vZ;
+uniform vec4 uOb[${SL}],uTu[${SL}],uShip[3];uniform float uNear;uniform int uPass;out vec3 vP,vN;out float vS,vY,vA;flat out vec4 vH,vE,vG;flat out int vK;out vec2 vF;flat out vec2 vZ;
 uvec4 rnd(uvec4 v){v=v*1664525u+1013904223u;v.x+=v.y*v.w;v.y+=v.z*v.x;v.z+=v.x*v.y;v.w+=v.y*v.z;v^=v>>16u;v.x+=v.y*v.w;v.y+=v.z*v.x;v.z+=v.x*v.y;v.w+=v.y*v.z;return v;}
 vec4 r4(int a,int b,int c){return vec4(rnd(uvec4(uint(a+40000),uint(b),uint(c),77u)))/4294967295.;}
 mat3 rz(float a){float c=cos(a),s=sin(a);return mat3(c,s,0.,-s,c,0.,0.,0.,1.);}
@@ -175,10 +196,10 @@ void main(){int i=${COUNT - 1}-gl_InstanceID,f=gl_VertexID/6,k=gl_VertexID%6;vec
       c=vec3(sd*(1.-h.x*.8),min(-1.62+(float(r-1)+.15+.7*g.w)*.27,-.03-h.y),0.);}c.z=uD-s;}
   else if((i-=${N.wall})<${N.floor}){vK=5;far=78.;int z=i/11;float cs=.90;int ci=int(floor(uD/cs))-1+z;int j=i%11;vH=r4(ci,j,5);vec4 g=r4(ci,j,6);s=(float(ci)+vH.x)*cs;float sd=j%2==0?-1.:1.;float x=.20+.76*g.w;
     h=vec3(.03+.075*g.x,.02+.15*g.y*g.y*smoothstep(.15,.9,x),.04+.20*g.z);if(vH.y>.8)h=vec3(.016+.014*g.x,.016+.014*g.x,.30+.40*g.z);c=vec3(sd*(x+h.x*.3),${FLOOR.toFixed(2)}+h.y,uD-s);}
-  else if((i-=${N.floor})<${N.top}){vK=6;far=78.;int z=i/32;float cs=1.35;int ci=int(floor(uD/cs))-1+z;int j=i%32;float sd=float(j%2)*2.-1.;float r=float(j/2);vH=r4(ci,j,7);vec4 g=r4(ci,j,8);s=(float(ci)+vH.x)*cs;float x=1.12+r*.55+r*r*.11;
+  else if((i-=${N.floor})<${N.top}){vK=6;far=78.;int z=i/26;float cs=1.35;int ci=int(floor(uD/cs))-1+z;int j=i%26;float sd=float(j%2)*2.-1.;float r=float(j/2);vH=r4(ci,j,7);vec4 g=r4(ci,j,8);s=(float(ci)+vH.x)*cs;float x=1.12+r*.55+r*r*.055;
     h=vec3(.10+.035*r+.10*g.x,.02+.10*g.y*g.y+.004*r*r*g.y,.10+.03*r+.34*g.z);
     if(vH.w>.955&&r>1.){h.xz*=.5;h.y=.35+.9*g.y+.06*r;ty=.55;}else if(vH.w<.045&&r>2.){h=vec3(.012,.45+.8*g.y,.012);}else if(vH.w<.11&&r>.5){h=vec3(.22+.03*r,.04+.05*g.y,.42+.03*r);}
-    c=vec3(sd*(x+h.x+.35*g.w*(1.+.2*r)),h.y-.02,uD-s);}
+    x=min(x+h.x+.35*g.w*(1.+.2*r),BW-h.x-.05);c=vec3(sd*x,h.y-.02,uD-s);}
   else if((i-=${N.top})<${N.ob}){far=74.;vec4 b=uOb[i/16];int j=i%16;int kd=int(b.y+.5);vK=70+kd;s=b.x;vH=r4(int(b.z),j,9);vH.w=float(j)/16.;
     if(kd==1){        /* a truss bridge to go under, red lamps hanging from it */
       if(j==0){h=vec3(1.05,.02,.12);c=vec3(0.,-.26,0.);}else if(j==1){h=vec3(1.05,.025,.03);c=vec3(0.,-.50,0.);}
@@ -208,7 +229,9 @@ void main(){int i=${COUNT - 1}-gl_InstanceID,f=gl_VertexID/6,k=gl_VertexID%6;vec
     else if(j<19){h=vec3(.12,.86,.35);c=vec3(j==17?-.88:.88,-.86,.35);tz=.55;}else if(j<21){h=vec3(.76,.04,.12);c=vec3(0.,j==19?-.20:-1.52,.12);}
     else if(j<25){h=vec3(.03);c=vec3(j%2==0?-.50:.50,j<23?-.36:-1.36,.14);E=vec4(1.,.08,.03,0.)*3.;}else{h=vec3(1.,.04,.10);c=vec3(0.,-.10,.02);}
     c.z+=z0;}}
-  if(h.x<=0.){gl_Position=vec4(2.,2.,2.,1.);vA=0.;vY=0.;vS=0.;vP=vec3(0.);vN=vec3(0.);vF=vec2(0.);vZ=vec2(0.);vE=vec4(0.);vG=vec4(0.);return;}
+  /* 1: only what is wholly solid, drawn before the globe; 2: the rest, after it; 0: all */
+  bool solid_=vK!=9&&length(c-vec3(uCam.xy,0.))+length(h)<far*.62;
+  if(h.x<=0.||(uPass==1&&!solid_)||(uPass==2&&solid_)){gl_Position=vec4(2.,2.,2.,1.);vA=0.;vY=0.;vS=0.;vP=vec3(0.);vN=vec3(0.);vF=vec2(0.);vZ=vec2(0.);vE=vec4(0.);vG=vec4(0.);return;}
   bool cell_=vK==6||vK==3||vK==4||vK==5||vK>=70||vK==8;if(cell_)c.y-=dot(c.xz,c.xz)/(2.*R);
   vec3 w=v*h;if(ty!=1.)w.xz*=mix(1.,ty,v.y*.5+.5);if(tz!=1.)w.xy*=mix(1.,tz,.5-v.z*.5);
   vec3 p=c+M*w;n=M*n;vF=ax==0?v.zy*h.zy:ax==1?v.zx*h.zx:v.xy*h.xy;vZ=ax==0?h.zy:ax==1?h.zx:h.xy;
@@ -368,6 +391,8 @@ void main(){vec4 a=uA[gl_InstanceID],b=uB[gl_InstanceID];vU=vec2(0.);vC=vec4(0.)
     return { look: mul(b, -1), up: add(mul(u, c), r, -s) };
   };
 
+  /* from the middle of station p to height y, in the engine's measure */
+  const reach = (p, y) => (p.r * (R + y)) / HULL;
   /* from: the pose we are in. p: the station. */
   function start(w, p, from, seed) {
     const a = axes(from),
@@ -376,7 +401,6 @@ void main(){vec4 a=uA[gl_InstanceID],b=uB[gl_InstanceID];vU=vec2(0.);vC=vec4(0.)
       u = norm(add(v, n, -dot(v, n)));
     let f = cross(n, u);
     if (dot(f, a.up) < 0) f = mul(f, -1);
-    const h0 = len(v) - p.r;
     w.run = {
       p: p,
       u: u,
@@ -385,9 +409,9 @@ void main(){vec4 a=uA[gl_InstanceID],b=uB[gl_InstanceID];vU=vec2(0.);vC=vec4(0.)
       from: from,
       look: a.look,
       up: a.up,
-      off: sub(from.p, add(p.pos, u, p.r + h0)),
+      off: sub(from.p, add(p.pos, u, len(v))),
       a: 0,
-      h: (h0 / p.r) * R,
+      h: (len(v) / p.r) * HULL - R,
       x0: 0,
       y: 1e9,
       D: 0,
@@ -517,8 +541,8 @@ void main(){vec4 a=uA[gl_InstanceID],b=uB[gl_InstanceID];vU=vec2(0.);vC=vec4(0.)
       r.arc = (r.arc || 0) + dt * creep(r);
     }
     if (r.stage === 'out') {
-      /* back to where we came in. On the way there the weapon charges, fires, and goes wrong: the station blows up as we come
-         to rest. After that the time to watch it stands */
+      /* back to where we came in. On the way there the weapon charges, and goes wrong while it does: cracks run over the hull, and
+         instead of a shot the station blows up, as we come to rest. After that the time to watch it stands */
       r.out += dt;
       r.rest = r.out >= back(r);
       r.k = Math.max(0, r.k - dt / 0.7);
@@ -609,7 +633,7 @@ void main(){vec4 a=uA[gl_InstanceID],b=uB[gl_InstanceID];vU=vec2(0.);vC=vec4(0.)
       if (r.y >= JOIN * R) {
         r.stage = 'out';
         r.out = 0;
-        r.vk = r.vy / R;
+        r.vk = r.vy / HULL;
         r.y = JOIN * R;
         home(w, r);
       }
@@ -802,7 +826,7 @@ void main(){vec4 a=uA[gl_InstanceID],b=uB[gl_InstanceID];vU=vec2(0.);vC=vec4(0.)
   const aside = (u) => Math.pow(4 * u * (1 - u), 3);
   function home(w, r) {
     const p = r.p,
-      a = add(p.pos, r.u, p.r * (1 + JOIN)),
+      a = add(p.pos, r.u, reach(p, JOIN * R)),
       c = local(r),
       loc = (v) => add(add(mul(r.x, v[0]), r.u, v[1]), r.f, -v[2]);
     const h = (r.home = {
@@ -812,7 +836,7 @@ void main(){vec4 a=uA[gl_InstanceID],b=uB[gl_InstanceID];vU=vec2(0.);vC=vec4(0.)
       look: loc(c.look),
       up: loc(c.up),
       side: [0, 0, 0],
-      t: clamp((1.35 * len(sub(a, r.from.p))) / ((VTOP / R) * p.r), 9, 18),
+      t: clamp((1.35 * len(sub(a, r.from.p))) / ((VTOP / HULL) * p.r), 9, 18),
     });
     const all = [{ pos: p.pos, r: p.r * 1.25 }].concat(
       (w.bodies || []).map((b) => ({ pos: b.pos, r: b.r * 1.15 + 0.3 })),
@@ -874,7 +898,7 @@ void main(){vec4 a=uA[gl_InstanceID],b=uB[gl_InstanceID];vU=vec2(0.);vC=vec4(0.)
       return o;
     }
     const e = ease(r.a / r.T),
-      at = add(add(p.pos, r.u, p.r * (1 + r.y / R)), r.off, 1 - e),
+      at = add(add(p.pos, r.u, reach(p, r.y)), r.off, 1 - e),
       c = local(r),
       l = loc(c.look),
       u = loc(c.up);
@@ -898,8 +922,8 @@ void main(){vec4 a=uA[gl_InstanceID],b=uB[gl_InstanceID];vU=vec2(0.);vC=vec4(0.)
       f = r.f,
       c = axes(o),
       to = (q) => [dot(q, r.x), dot(q, r.u), -dot(q, r.f)];
-    r.x0 = (side / p.r) * R;
-    r.y = (len(up) / p.r - 1) * R;
+    r.x0 = (side / p.r) * HULL;
+    r.y = (len(up) / p.r) * HULL - R;
     r.D += a * R;
     r.u = add(mul(u, Math.cos(a)), f, Math.sin(a));
     r.f = add(mul(f, Math.cos(a)), u, -Math.sin(a));
@@ -1041,6 +1065,7 @@ void main(){vec4 a=uA[gl_InstanceID],b=uB[gl_InstanceID];vU=vec2(0.);vC=vec4(0.)
       uRun: (r.arc || 0) * R,
       uCalm: r.calm ? 1 : 0,
       uStar: 0.25 + 0.75 * low,
+      uLow: low,
     };
     /* 1 where the engine's picture ends, 0 once all the detail is out: the biggest plates first, then ever smaller ones */
     const far = clamp(Math.log(Math.max(1, r.y) / 45) / Math.log((r.j * R) / 45), 0, 1),
@@ -1056,8 +1081,11 @@ void main(){vec4 a=uA[gl_InstanceID],b=uB[gl_InstanceID];vU=vec2(0.);vC=vec4(0.)
     V.uNoise = K.noise;
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    if (K.use(prog[0], V)) K.full();
-    if (r.y < 70) {
+    const globe = () => {
+      if (K.use(prog[0], V)) K.full();
+    };
+    if (r.y >= 70) globe();
+    else {
       const ob = new Float32Array(SL * 4),
         tu = new Float32Array(SL * 4),
         sh = new Float32Array(12),
@@ -1112,29 +1140,33 @@ void main(){vec4 a=uA[gl_InstanceID],b=uB[gl_InstanceID];vU=vec2(0.);vC=vec4(0.)
       });
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LEQUAL);
-      if (
-        K.use(
-          prog[1],
-          Object.assign(
-            {
-              uOb: ob,
-              uTu: tu,
-              uShip: sh,
-              uHit: r.hit,
-              uFl: fl,
-              uFc: fc,
-              uTl: tl,
-              uTc: tc,
-              uBb: bb,
-              uNear: clamp((70 - r.y) / 44, 0, 1),
-            },
-            V,
-          ),
-        )
-      ) {
+      const near = clamp((70 - r.y) / 44, 0, 1),
+        U = Object.assign(
+          {
+            uOb: ob,
+            uTu: tu,
+            uShip: sh,
+            uHit: r.hit,
+            uFl: fl,
+            uFc: fc,
+            uTl: tl,
+            uTc: tc,
+            uBb: bb,
+            uNear: near,
+          },
+          V,
+        );
+      const blocks = (pass) => {
+        if (!K.use(prog[1], Object.assign({ uPass: pass }, U))) return;
         gl.bindVertexArray(K.empty);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, COUNT);
-      }
+      };
+      /* the globe is dear: once the blocks are solid they go first, and it is worked out only where it can be seen */
+      if (near >= 1) blocks(1);
+      gl.depthMask(false);
+      globe();
+      gl.depthMask(true);
+      blocks(near >= 1 ? 2 : 0);
       gl.depthMask(false);
       gl.blendFunc(gl.ONE, gl.ONE);
       A.fill(0);
