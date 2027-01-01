@@ -71,7 +71,7 @@ void main(){vec2 p=((gl_FragCoord.xy/uRes)*2.-1.)*vec2(uRes.x/uRes.y,1.)-uFocus;
       hue: 0.12,
       trail: T(0, 620, 0.3, 0.34, 0.004, 2.0, { inner: 0.2 }),
       tint: [0.75, 0.88, 1],
-      calm: [0.8, 1],
+      calm: [1, 1],
       enter: ['snap', 'snap', 'prism'],
       exit: ['snap', 'shock'],
       src: `vec3 warp(vec2 p){float r=length(p);vec2 d=p/max(r,1e-3);float lr=log(r+.02);
@@ -93,7 +93,7 @@ void main(){vec2 p=((gl_FragCoord.xy/uRes)*2.-1.)*vec2(uRes.x/uRes.y,1.)-uFocus;
       focus: [0, 0.2],
       trail: T(1, 1700, 0.5, 0.13, 0.0036, 2.7, { split: 0.055, inner: 0.08 }),
       tint: [0.6, 0.88, 1],
-      calm: [0.65, 1],
+      calm: [0.85, 1],
       enter: ['fold', 'fold', 'snap'],
       exit: ['fold', 'shock'],
       src: `vec3 warp(vec2 p){float sd=p.y<0.?-1.:1.;vec2 c=p+vec2(0.,.06*sd);float r=length(c);vec2 d=c/max(r,1e-3);float D=abs(p.y);float lr=log(r+.02);
@@ -117,7 +117,7 @@ void main(){vec2 p=((gl_FragCoord.xy/uRes)*2.-1.)*vec2(uRes.x/uRes.y,1.)-uFocus;
       hue: 0.5,
       trail: T(3, 520, 0.42, 0.5, 0.006, 1.25, { inner: 0.1 }),
       tint: [1, 0.92, 0.85],
-      calm: [0.8, 1],
+      calm: [1, 1],
       enter: ['prism'],
       exit: ['prism', 'snap'],
       src: `vec3 warp(vec2 p){float r=length(p);vec2 d=p/max(r,1e-3);float lr=log(r+.015);vec3 c=vec3(0.);
@@ -135,7 +135,7 @@ void main(){vec2 p=((gl_FragCoord.xy/uRes)*2.-1.)*vec2(uRes.x/uRes.y,1.)-uFocus;
       hue: 0,
       trail: T(3, 320, 0.3, 0.8, 0.003, 1.0, { inner: 0.15 }),
       tint: [0.86, 0.9, 1],
-      calm: [0.8, 1],
+      calm: [1, 1],
       enter: ['prism'],
       exit: ['prism', 'dissolve'],
       src: `float p7(float a){float b=a*a;return b*b*b*a;}
@@ -169,7 +169,7 @@ void main(){vec2 p=((gl_FragCoord.xy/uRes)*2.-1.)*vec2(uRes.x/uRes.y,1.)-uFocus;
       hue: 0.15,
       trail: T(2, 230, 0.3, 0.75, 0.02, 0.95, { inner: 0.2 }),
       tint: [0.9, 0.9, 1],
-      calm: [0.8, 1],
+      calm: [1, 1],
       enter: ['prism', 'snap'],
       exit: ['prism', 'dissolve'],
       src: `vec3 warp(vec2 p){float r=length(p);vec2 d=p/max(r,1e-3);float lr=log(r+.03);float a=N(vec3(d*1.1,lr*.14-uT*.09)),b=texture(uNoise,vec3(d*2.1,lr*.12-uT*.13)).g;
@@ -186,7 +186,7 @@ void main(){vec2 p=((gl_FragCoord.xy/uRes)*2.-1.)*vec2(uRes.x/uRes.y,1.)-uFocus;
       hue: 0.22,
       trail: T(5, 700, 1.25, 0.22, 0.004, 1.8, { twist: 0.144, roll: 0.12, inner: 0.06 }),
       tint: [0.6, 0.82, 1],
-      calm: [0.5, 0.85],
+      calm: [0.5, 1],
       enter: ['snap', 'tunnel'],
       exit: ['snap', 'tunnel'],
       src: `vec3 warp(vec2 p){float r=length(p);float z=.32/(r+.03);vec2 d=wind(z,.45,.12)*(p/max(r,1e-3));
@@ -206,7 +206,7 @@ void main(){vec2 p=((gl_FragCoord.xy/uRes)*2.-1.)*vec2(uRes.x/uRes.y,1.)-uFocus;
       focus: [-0.34, -0.08],
       trail: T(5, 170, 3.2, 0.9, 0.004, 0.6, { inner: 0.1 }),
       tint: [0.72, 0.9, 1],
-      calm: [0.5, 0.9],
+      calm: [0.5, 1],
       enter: ['snap', 'snap', 'tunnel'],
       exit: ['snap', 'tunnel'],
       /* pale fog torn into rays. The speed comes from stretch and rate together: rays run almost the full radius,
@@ -235,7 +235,7 @@ void main(){vec2 p=((gl_FragCoord.xy/uRes)*2.-1.)*vec2(uRes.x/uRes.y,1.)-uFocus;
       hue: 0.18,
       trail: T(0, 650, 0.5, 0.1, 0.0036, 1.5, { inner: 0.2 }),
       tint: [0.65, 0.9, 1],
-      calm: [0.8, 1],
+      calm: [1, 1],
       enter: ['shock'],
       exit: ['shock', 'snap'],
       src: `vec3 warp(vec2 p){float r=length(p);float an=atan(p.y,p.x);vec2 d=p/max(r,1e-3);vec3 c=vec3(.003,.006,.014);
@@ -256,7 +256,7 @@ void main(){vec2 p=((gl_FragCoord.xy/uRes)*2.-1.)*vec2(uRes.x/uRes.y,1.)-uFocus;
       hue: 0.25,
       trail: T(5, 260, 0.8, 0.4, 0.005, 0.8, { twist: 0.118, roll: 0.16 }),
       tint: [0.5, 0.95, 1],
-      calm: [0.5, 0.85],
+      calm: [0.4, 1],
       enter: ['vortex', 'tunnel'],
       exit: ['tunnel', 'vortex'],
       src: `vec3 warp(vec2 p){float r0=length(p);vec2 b=vec2(sin(uT*.6+.5/(r0+.2)),cos(uT*.47+.4/(r0+.2)))*.13;p-=b*smoothstep(1.4,0.,r0);float r=length(p);float z=.42/(r+.04);vec2 d=wind(z,.28,.16)*(p/max(r,1e-3));
@@ -273,7 +273,7 @@ void main(){vec2 p=((gl_FragCoord.xy/uRes)*2.-1.)*vec2(uRes.x/uRes.y,1.)-uFocus;
       hue: 0.1,
       trail: T(4, 420, 1.1, 0.3, 0.004, 1.1),
       tint: [0.35, 1, 0.45],
-      calm: [0.5, 0.75],
+      calm: [0.3, 1],
       enter: ['vortex', 'tunnel'],
       exit: ['tunnel', 'dissolve'],
       src: `vec3 warp(vec2 p){float r=length(p);float an=atan(p.y,p.x);vec2 d=p/max(r,1e-3);float z=.40/(r+.025);float s=z*2.2+uT*3.4;float i=floor(s),f=s-i;
@@ -293,7 +293,7 @@ void main(){vec2 p=((gl_FragCoord.xy/uRes)*2.-1.)*vec2(uRes.x/uRes.y,1.)-uFocus;
       hue: 0.75,
       trail: T(0, 200, 0.34, 0.26, 0.0028, 0.7, { twist: 0.09, roll: 0.07, inner: 0.25 }),
       tint: [0.55, 0.72, 1],
-      calm: [0.5, 0.9],
+      calm: [0.5, 1],
       enter: ['vortex', 'vortex', 'tunnel'],
       exit: ['vortex', 'tunnel'],
       /* cloud walls at five radii, near ones first. Strikes sit inside the cloud: they light it from behind,
@@ -323,7 +323,7 @@ void main(){vec2 p=((gl_FragCoord.xy/uRes)*2.-1.)*vec2(uRes.x/uRes.y,1.)-uFocus;
       hue: 0.1,
       trail: T(5, 520, 1.5, 0.35, 0.005, 1.5, { twist: 0.126, roll: 0.35, inner: 0.05 }),
       tint: [0.72, 0.86, 1],
-      calm: [0.45, 0.85],
+      calm: [0.45, 1],
       enter: ['snap', 'tunnel'],
       exit: ['snap'],
       src: `vec3 warp(vec2 p){float r=length(p);float z=.30/(r+.035);vec2 d=wind(z,.42,.35)*(p/max(r,1e-3));
@@ -342,7 +342,7 @@ void main(){vec2 p=((gl_FragCoord.xy/uRes)*2.-1.)*vec2(uRes.x/uRes.y,1.)-uFocus;
       hue: 0,
       trail: T(3, 420, 2.0, 0.5, 0.005, 1.0, { inner: 0.05 }),
       tint: [1, 0.9, 0.75],
-      calm: [0.65, 1],
+      calm: [0.85, 1],
       enter: ['prism', 'snap'],
       exit: ['snap', 'dissolve'],
       src: `vec3 st(float x,float w){x=fract(x);vec3 c=vec3(.42,.012,.018);
@@ -365,7 +365,7 @@ void main(){vec2 p=((gl_FragCoord.xy/uRes)*2.-1.)*vec2(uRes.x/uRes.y,1.)-uFocus;
       hue: 0.35,
       trail: T(6, 200, 0.7, 0.3, 0.006, 0.8, { twist: 0.324, roll: 0.5 }),
       tint: [1, 0.6, 0.9],
-      calm: [0.5, 0.85],
+      calm: [0.4, 1],
       enter: ['vortex', 'dissolve'],
       exit: ['vortex', 'dissolve'],
       src: `vec3 warp(vec2 p){float r=length(p);vec2 w=vec2(N(vec3(p*.35,uT*.12)),N(vec3(p*.35+.5,uT*.12)))-.5;p+=w*.55*smoothstep(0.,.6,r);r=length(p);float z=.36/(r+.05);vec2 d=wind(z,.9,.5)*(p/max(r,1e-3));
@@ -383,7 +383,7 @@ void main(){vec2 p=((gl_FragCoord.xy/uRes)*2.-1.)*vec2(uRes.x/uRes.y,1.)-uFocus;
       hue: 0.12,
       trail: null,
       tint: [0.55, 0.85, 1],
-      calm: [0.45, 0.85],
+      calm: [0.25, 0.85],
       enter: ['dissolve', 'vortex'],
       exit: ['dissolve', 'tunnel'],
       path: ride,
@@ -415,7 +415,7 @@ vec3 warp(vec2 p){vec2 v=rot(uRun.y)*p*.75,q0=vec2(0.);float z=${WAY.z.toFixed(2
       hue: 3.14,
       trail: null,
       tint: [1, 0.85, 0.7],
-      calm: [0.4, 0.75],
+      calm: [0.25, 1],
       enter: ['fold', 'prism'],
       exit: ['fold', 'dissolve'],
       src: `vec3 warp(vec2 p){float v=step(.5,fract(uSeed));vec2 q=mix(p,p.yx,v);float y=abs(q.y)+.012;float z=.56/y;float x=q.x*z;float s=q.y<0.?0.:.37;float k=z*.16+uT*.33+s;

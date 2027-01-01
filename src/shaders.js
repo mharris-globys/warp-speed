@@ -573,7 +573,7 @@ vec3 smear(sampler2D s,vec2 q,float ang,vec2 zm,float ch,float st,float k,vec2 l
 vec3 both(vec2 qa,vec2 za,float ca,vec2 qw,vec2 zb,float cb,float m,float st,float k,vec2 ln){vec3 a=vec3(0.),b=vec3(0.);
   if(m<.998)a=smear(uA,qa,0.,za,ca,st,k,vec2(0.));if(m>.002)b=smear(uW,qw,0.,zb,cb,st,k,ln);return mix(a,b,m);}
 /* light trails that run along the same lines: v is position along the streak */
-float trails(vec3 lane,float v){float a=tn(vec3(lane.xy,v*.30+lane.z)).g,b=tn(vec3(lane.xy*1.9+.3,v*.18+lane.z)).a;return pow(clamp(a*.75+b*.62-.08,0.,1.3),7.);}
+float trails(vec3 lane,float v){float a=tn(vec3(lane.xy,v*.30+lane.z)).g,b=tn(vec3(lane.xy*1.9+.3,v*.18+lane.z)).a;return pow(clamp(a*.75+b*.62-.08,0.,1.3),7.)*(1.-.5*uCalm);}
 void main(){vec2 u=gl_FragCoord.xy/uRes;vec2 asp=vec2(uRes.x/uRes.y,1.);gAsp=asp;vec2 q=(u-.5)*2.*asp-uFo;float r=length(q);float p=uP;vec3 c;float rmax=length(asp)*1.08+length(uFo);float e=uInv>.5?1.-p:p,gA=uInv>.5?-1.:1.,gW=-gA;/* e is time, 0 to 1 either way */
   /* One corkscrew for the whole frame: what is left of the warp's twist (uTw.x, see unwind in engine.js) also bends the light
      trails and the place we arrive at, so their lines never cross */
@@ -590,7 +590,7 @@ void main(){vec2 u=gl_FragCoord.xy/uRes;vec2 asp=vec2(uRes.x/uRes.y,1.);gAsp=asp
     /* One rotation, travelling as a wave. Every radius turns through the same total angle, the eye first and the rim last,
        so the picture starts straight, winds from the middle outward, and comes out straight again as the rim catches up.
        Nothing ever turns back. The outgoing image has turned by A, the incoming one still has A-TH to go. */
-    float TH=mix(5.,3.,uCalm)-.85*abs(uTw.z)*uInv;/* uCalm: turns less, see calm in engine.js */float x=min(r/rmax,1.);x=x*x*(3.-2.*x);float A=TH*S5((e-.36*x)/.64),Ab=TH*S5((e-.05-.36*x)/.64),y=1.-e;
+    float TH=mix(5.,3.,uCalm)-.85*abs(uTw.z)*uInv;/* uCalm: turns less, and its light at half, for that sweeps round with it. See calm in engine.js */float x=min(r/rmax,1.);x=x*x*(3.-2.*x);float A=TH*S5((e-.36*x)/.64),Ab=TH*S5((e-.05-.36*x)/.64),y=1.-e;
     float an=atan(q.y,q.x)*uSpin,to=A,ti=A-TH,so=(Ab-A)*.40,si=so;
     float co=cos(to),no=sin(to)*uSpin,ci=cos(ti),ni=sin(ti)*uSpin;
     /* the pull: the outgoing picture is drawn out of the eye and past us, hardest at the centre; the incoming one wells up
@@ -607,7 +607,7 @@ void main(){vec2 u=gl_FragCoord.xy/uRes;vec2 asp=vec2(uRes.x/uRes.y,1.);gAsp=asp
     float t=trails(vec3(sd*2.5,.6),lr*.85-uT*1.9-e*e*3.6);c+=uTint*t*hump*1.15*smoothstep(.02,.35,r);
     /* depth in the eye */
     c*=1.-.55*hump*exp(-r*r*26.)*(1.-in_*.6);
-    c+=uTint*(exp(-abs(d)*8.)*(.3+1.2*arms*n)*(.4+1.1*s2)+.35*exp(-max(d,0.)*2.)*n*arms*s2)*hump*1.4;}
+    c+=uTint*(exp(-abs(d)*8.)*(.3+1.2*arms*n)*(.4+1.1*s2)+.35*exp(-max(d,0.)*2.)*n*arms*s2)*hump*1.4*(1.-.5*uCalm);}
   else if(uKind==3){float R=e*e*rmax*1.3+e*.02;float d=r-R;float w=.05+.16*R;float k=exp(-d*d/(w*w));float su=1.-.18*k*sign(d)*hump*(1.+R)*smoothstep(1.3,.6,R)/max(r,.05);
     float in_=smoothstep(.012,-.012,d);float m=uInv>.5?1.-in_:in_;float ch=.012*k;c=two(qa*su,.06*k+.1*p*p,ch,q*su,.06*k,ch,m,ln);
     float l=exp(-abs(d)*60.)+.35*exp(-abs(d-.07*R)*70.)+.2*exp(-abs(d-.13*R)*70.);c+=uTint*l*1.2*smoothstep(0.,.08,e)*smoothstep(1.,.7,e);}
