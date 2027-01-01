@@ -932,10 +932,27 @@ test('the weapon charges on the way back, and the station blows up as the camera
       Math.hypot(...[1, 2, 3].map((k) => at[i][k] - at[i - 1][k])) / (at[i][0] - at[i - 1][0]);
     const top = Math.max(...at.slice(1).map((_, i) => speed(i + 1)));
     const lit = at.findIndex((q) => q[0] >= fire);
-    assert.ok(world.fx.over - fire > 3.2, 'seed ' + seed + ': the beam never stands');
+    /* cracks and blast belong to the charging: by 3.2 seconds the beam would leave (CHARGE in engine.js) */
+    const cracks = world.fx.over - fire;
+    assert.ok(cracks > 1.3 && cracks < 2.4, 'seed ' + seed + ': cracks after ' + cracks);
+    assert.ok(
+      cracks + BLOW < 3.3,
+      'seed ' + seed + ': the weapon fires before the station blows up',
+    );
     assert.ok(speed(lit) > 0.1 * top, 'seed ' + seed + ': charges with the camera at rest');
     assert.ok(speed(at.length - 1) < 0.05 * top, 'seed ' + seed + ': blows up in full flight');
   }
+});
+
+test('the belt round the battle station is as wide and as deep from close by as from afar', () => {
+  const [, half, floor] = WARP_OBJECTS.battle.fs
+    .match(/abs\(p\.y\)-(\.\d+),(\.\d+)-r\)/)
+    .map(Number);
+  const [, hull, belt] = WARP_OBJECTS.surface.fs
+    .match(/RO=([\d.]+),DP=RO-R,BW=([\d.]+)/)
+    .map(Number);
+  assert.ok(Math.abs(1500 / hull - floor) < 1e-5, 'depth ' + 1500 / hull);
+  assert.ok(Math.abs(belt / hull - half) < 1e-5, 'width ' + belt / hull);
 });
 
 test('the wingmen fly smoothly', () => {

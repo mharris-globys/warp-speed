@@ -685,8 +685,16 @@ void main(){vec2 u=gl_FragCoord.xy/uRes;vec3 c=texture(uTex,u).rgb+texture(uBloo
   c=max(c,0.)*.92;c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14);float l=dot(c,vec3(.2126,.7152,.0722));c=mix(vec3(l),c,1.1);
   c=pow(clamp(c,0.,1.),vec3(1./2.2));vec2 g=gl_FragCoord.xy+fract(uT)*61.;float n=fract(52.9829189*fract(dot(g,vec2(.06711056,.00583715))));o=vec4(c+(n-.5)*(1.6/255.),1.);}`;
 
+  /* The lights on a battle station's hull, the same in the picture from afar (objects.js) and the one from close by (trench.js).
+     Needs hs(). u: the place in radians, px: a pixel in radians, eq: how near the groove. A light stays a point about a pixel
+     wide however near we come: what grows is the gap between two of them, and in that gap finer ones come up */
+  const LAMPS = `vec3 lamps(vec2 u,float px,float eq){vec3 c=vec3(0.);float k=300.;for(int i=0;i<3;i++){float s=float(i)*13.,w=px*k,on=smoothstep(1.26,.36,w);if(on<=0.)break;
+  vec2 q=u*k,id=floor(q),f=fract(q)-.5;float h=hs(id+3.+s);if(h>(i==0?.975:.965)-.05*eq&&hs(floor(id/9.)+5.+s)>.42){f-=(vec2(hs(id+11.),hs(id+17.))-.5)*.3;f/=min(max(vec2(.10,.07),.60*w),.5);
+    float b=fract(h*571.3);c+=mix(vec3(1.,.82,.52),vec3(.84,.92,1.),step(.8,fract(h*913.7)))*(.45+1.5*b*b)*exp(-dot(f,f)*1.1)*on;}k*=3.;}return c;}`;
+
   window.WARP_SHADERS = {
     VIEW,
+    LAMPS,
     FS_RAYM,
     FS_RAYB,
     FS_RAYH,
