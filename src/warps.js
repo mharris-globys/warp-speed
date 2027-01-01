@@ -3,6 +3,7 @@
    Add an effect by adding an object: the engine compiles, schedules and lists it by itself.
    p is centred on the vanishing point with y in [-1,1]; age is seconds since full warp.
    calm is its form with flashing reduced: the speed it is held to (1 is normal) and its brightness. Then it never twists.
+   calmEnter, if there is one, is what chance then picks the way in from, for a way in that flashes too much with this warp.
    spin is which way the tunnel itself turns; the vortex transition and any corkscrew turn with it.
    Direction: we fly forward, so everything must grow outward. In depth terms (z ~ 1/r) that is z*k+uT;
    in log-radius terms (lr) it is lr*k-uT. */
@@ -385,6 +386,7 @@ void main(){vec2 p=((gl_FragCoord.xy/uRes)*2.-1.)*vec2(uRes.x/uRes.y,1.)-uFocus;
       tint: [0.55, 0.85, 1],
       calm: [0.25, 0.85],
       enter: ['dissolve', 'vortex'],
+      calmEnter: ['dissolve'],
       exit: ['dissolve', 'tunnel'],
       path: ride,
       /* a real bent tube, radius 1. uWay is where its centre lies at each depth, seen from where we are, so the loop only

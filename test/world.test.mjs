@@ -287,6 +287,27 @@ test('calm, the same jumps to the same places are flown straight, at one speed a
   }
 });
 
+test('calm, chance never picks the vortex into Event stream, and one chosen by hand stays', () => {
+  const ways = (calm, enter = 'random') => {
+    const seen = new Set(),
+      rest = [];
+    for (let i = 0; i < 24; i++) {
+      const { engine } = flySeconds(4, (i + 0.5) / 24, { warp: 'eventstream', calm, enter }),
+        { st } = engine;
+      assert.equal(st.warp.id, 'eventstream');
+      seen.add(st.enter);
+      rest.push([st.exit, st.hue, st.seed, st.v0]);
+    }
+    return { seen: [...seen].sort(), rest };
+  };
+  const full = ways(false),
+    calm = ways(true);
+  assert.deepEqual(full.seen, ['dissolve', 'vortex']);
+  assert.deepEqual(calm.seen, ['dissolve']);
+  assert.deepEqual(calm.rest, full.rest, 'another jump');
+  assert.deepEqual(ways(true, 'vortex').seen, ['vortex']);
+});
+
 test('Reduce flashing in the middle of a flight: no jump, and nothing turns back', () => {
   const ways = new Set(),
     lean = (fl, r) => fl.tw * Math.log(4 * r + 1) + fl.roll;

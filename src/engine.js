@@ -1912,7 +1912,7 @@
       const w = pickWarp();
       if (!w) return fail();
       st.warp = w;
-      st.enter = cfg.enter === 'random' ? R.pick(w.enter) : cfg.enter;
+      st.enter = cfg.enter === 'random' ? R.pick((calmed() && w.calmEnter) || w.enter) : cfg.enter;
       st.exit = cfg.exit === 'random' ? R.pick(w.exit) : cfg.exit;
       st.hue = R.r(-w.hue, w.hue);
       st.seed = R.r(0, 40);
