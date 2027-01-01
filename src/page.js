@@ -33,7 +33,12 @@
       p.append(a);
       $('cr').append(p);
     }
+  /* the line about flashing light: up from the start, gone six seconds after the flight begins, or sooner when a place is named
+     or the controls open */
+  const hush = () => $('note').classList.add('off');
+  let flying = false;
   const label = (w) => {
+    hush();
     $('pn').textContent = w.name;
     $('pr').textContent = w.region;
     $('pd').textContent = w.desc[0].toUpperCase() + w.desc.slice(1);
@@ -48,6 +53,7 @@
   };
   const test = /[#]test$/.test(location.hash);
   const sorry = (text) => {
+    hush();
     $('dock').hidden = true;
     $('place').hidden = true;
     const m = document.createElement('div');
@@ -68,6 +74,10 @@
       sorry('This device could not build the scene shaders, so there is nothing to show.');
     },
     onPhase(p, s) {
+      if (!flying) {
+        flying = true;
+        setTimeout(hush, 6000);
+      }
       if (p === 'warp' || p === 'enter') {
         warping = [
           s.warp.name +
@@ -109,6 +119,7 @@
     E.cfg.calm = calm;
     $('rf').checked = calm || E.cfg.reduce;
     $('rf').disabled = E.cfg.reduce;
+    if ($('rf').checked) $('note').hidden = true;
   };
   $('rf').addEventListener('change', () => {
     calm = $('rf').checked;
@@ -169,6 +180,7 @@
   /* The controls open from their button, or C, and from nothing else */
   const panel = (v) => {
     $('dock').hidden = !v;
+    if (v) hush();
     $('gear').setAttribute('aria-expanded', v);
     wake();
   };
@@ -255,5 +267,8 @@
     });
   apply();
   if ($('qual').value !== 'auto') E.setQuality($('qual').value);
-  if (!test) E.start();
+  if (!test) {
+    $('note').hidden = $('rf').checked;
+    E.start();
+  }
 })();

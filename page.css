@@ -90,6 +90,33 @@ canvas {
   margin: 4px 0 0;
   color: #d5deee;
 }
+/* said once at the start. In the middle, below the point we fly to: clear of the titles and the buttons on every shape of screen */
+.note {
+  position: fixed;
+  left: 50%;
+  top: 56%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 48px);
+  margin: 0;
+  padding: 7px 14px;
+  border-radius: 6px;
+  background: var(--glass);
+  color: #d5deee;
+  text-align: center;
+  pointer-events: none;
+  transition:
+    opacity 0.8s,
+    visibility 0.8s;
+}
+/* a narrow screen breaks the line between the sentences */
+.note span {
+  display: inline-block;
+}
+.note.off {
+  opacity: 0;
+  visibility: hidden;
+}
 .top {
   position: fixed;
   right: 24px;
