@@ -68,15 +68,15 @@ vec4 mat(vec3 p,vec3 n,float px,out vec3 em){vec3 q=uPar.x>0.?p-vec3(sign(p.x)*u
     `
 const vec3 DD=vec3(.60,.53,.60);
 ${S.LAMPS}
-float map(vec3 p){float r=length(p),s=r-1.;s=max(s,-max(abs(p.y)-.013,.986-r));return max(s,-(length(p-DD*1.28)-.46));}
+float map(vec3 p){float r=length(p),s=r-1.;s=max(s,-max(abs(p.y)-.013,.9905-r));return max(s,-(length(p-DD*1.28)-.46));}
 vec4 hull(vec3 p,vec3 n,float px,out vec3 em){float r=length(p);em=vec3(0.);float dk=length(p-DD*1.28)-.46;
   if(dk<.004&&r<.999){vec3 q=normalize(p-DD*1.28);float a=acos(clamp(dot(q,-DD/length(DD)),-1.,1.));float rg=smoothstep(.40,.47,abs(fract(a*7.)-.5));vec3 u=normalize(cross(DD,vec3(0.,1.,0.))),v=cross(DD,u);float sp=abs(fract(atan(dot(q,u),dot(q,v))/TAU*8.)-.5);
     vec3 c=vec3(.23,.235,.245)*(1.-.45*rg)*(.8+.3*smoothstep(.02,.05,sp));em=vec3(.25,1.2,.45)*smoothstep(.10,.03,a)*1.3;return vec4(c,.10);}
   float la=asin(clamp(p.y/r,-1.,1.)),lo=atan(p.z,p.x);float R=floor(la*23.),cw=max(cos((R+.5)/23.),.08);vec2 c1=vec2(floor(lo*cw*13.),R);vec2 f1=vec2(fract(lo*cw*13.),fract(la*23.));
   float R2=floor(la*64.),cw2=max(cos((R2+.5)/64.),.08);vec2 c2=vec2(floor(lo*cw2*40.),R2);float h=hs(c1+7.),h2=hs(c2+31.);
   float ln=smoothstep(.0,.035,min(min(f1.x,1.-f1.x)*.7,min(f1.y,1.-f1.y)));float tone=.86+.15*h+.16*(h2-.5)*step(.35,h);vec3 al=vec3(.25,.255,.27)*tone*mix(.76,1.,ln);al*=.86+.28*L4(p*1.3).r;
-  float eq=smoothstep(.075,.03,abs(p.y));al*=mix(1.,.72+.4*step(.5,h2),eq);float gr=r<.996?mix(.35,1.,smoothstep(0.,.009,.013-abs(p.y))):1.;if(r<.996)al*=.45*gr;
-  float fd=smoothstep(.0042,.0012,px);em=lamps(vec2(lo*cw,la),px,eq)*mix(1.,.45,smoothstep(0.,.35,dot(n,uRot*uL))*step(.996,r))+vec3(1.,.86,.58)*.007*(1.-fd)*L4(p*2.).g;if(r<.996)em+=vec3(.9,.8,.6)*.018*gr;return vec4(al,.06);}
+  float eq=smoothstep(.075,.03,abs(p.y));al*=mix(1.,.72+.4*step(.5,h2),eq);float gr=r<.9973?mix(.35,1.,smoothstep(0.,.009,.013-abs(p.y))):1.;if(r<.9973)al*=.45*gr;
+  float fd=smoothstep(.0042,.0012,px);em=lamps(vec2(lo*cw,la),px,eq)*mix(1.,.45,smoothstep(0.,.35,dot(n,uRot*uL))*step(.9973,r))+vec3(1.,.86,.58)*.007*(1.-fd)*L4(p*2.).g;if(r<.9973)em+=vec3(.9,.8,.6)*.018*gr;return vec4(al,.06);}
 /* uPar while the weapon fires: how far the dish is lit, the light where the eight beams meet, the light of the main beam,
    and how far gone an overload is */
 vec4 mat(vec3 p,vec3 n,float px,out vec3 em){vec4 a=hull(p,n,px,em);if(uPar.x+uPar.y+uPar.z<.001)return a;

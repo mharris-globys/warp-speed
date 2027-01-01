@@ -680,8 +680,17 @@ void main(){vec2 u=gl_FragCoord.xy/uRes,t=uTexel;vec3 c=texture(uTex,u).rgb*4.;c
   c+=texture(uTex,u+t).rgb+texture(uTex,u-t).rgb+texture(uTex,u+vec2(t.x,-t.y)).rgb+texture(uTex,u+vec2(-t.x,t.y)).rgb;o=vec4(c/16.*uW,1.);}`;
   const FS_POST =
     HEAD +
-    `uniform sampler2D uTex,uBloom;uniform vec2 uRes;uniform float uT,uBl,uFade;out vec4 o;
-void main(){vec2 u=gl_FragCoord.xy/uRes;vec3 c=texture(uTex,u).rgb+texture(uBloom,u).rgb*uBl;vec2 q=u-.5;c*=1.-dot(q,q)*.55;c*=uFade;
+    /* uWave: a wave running out through space itself from a blast, as it bends the whole picture: its middle, how far out the
+       front is, how strong. uWell: how much the space round the fire is still bent, how far that reaches, how much light
+       gathers in the front. All in units of half the picture's height */
+    `uniform sampler2D uTex,uBloom;uniform vec2 uRes;uniform float uT,uBl,uFade;uniform vec4 uWave;uniform vec3 uWell;out vec4 o;
+vec3 pick(vec2 v){v=1.-abs(1.-abs(v));return textureLod(uTex,v,0.).rgb+textureLod(uBloom,v,0.).rgb*uBl;}
+vec3 bent(vec2 u){vec2 as=vec2(uRes.x/uRes.y,1.),q=(u*2.-1.)*as-uWave.xy;float d=max(length(q),1e-4),w=.07+.11*uWave.z,x=(d-uWave.z)/w;
+  /* the front pushes outwards, and two weaker ones follow it */
+  float f=exp(-x*x),s=uWave.w*w*.72*(f-.5*exp(-(x+1.8)*(x+1.8))+.3*exp(-(x+3.4)*(x+3.4)))*min(1.,d/w),g=s+uWell.x*d*exp(-d*d/(uWell.y*uWell.y));
+  vec2 m=.5/as,k=(uWave.xy+q-q/d*g)*m+.5,e=q/d*s*m*.035;vec3 c=vec3(pick(k+e).r,pick(k).g,pick(k-e).b);
+  return c*(1.+.9*f*f*uWave.w*uWell.z)+vec3(.030,.048,.085)*f*f*uWave.w*uWell.z;}
+void main(){vec2 u=gl_FragCoord.xy/uRes;vec3 c=uWave.w+uWell.x>0.?bent(u):textureLod(uTex,u,0.).rgb+textureLod(uBloom,u,0.).rgb*uBl;vec2 q=u-.5;c*=1.-dot(q,q)*.55;c*=uFade;
   c=max(c,0.)*.92;c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14);float l=dot(c,vec3(.2126,.7152,.0722));c=mix(vec3(l),c,1.1);
   c=pow(clamp(c,0.,1.),vec3(1./2.2));vec2 g=gl_FragCoord.xy+fract(uT)*61.;float n=fract(52.9829189*fract(dot(g,vec2(.06711056,.00583715))));o=vec4(c+(n-.5)*(1.6/255.),1.);}`;
 

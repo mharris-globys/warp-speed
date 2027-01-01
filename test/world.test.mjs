@@ -955,6 +955,20 @@ test('the belt round the battle station is as wide and as deep from close by as 
   assert.ok(Math.abs(belt / hull - half) < 1e-5, 'width ' + belt / hull);
 });
 
+test('from inside the trench its own walls hide the belt', () => {
+  const [, hull, belt] = WARP_OBJECTS.surface.fs
+    .match(/RO=([\d.]+),DP=RO-R,BW=([\d.]+)/)
+    .map(Number);
+  for (let seed = 1; seed <= 10; seed++)
+    flyTrench(seed, 1 / 60, (run) => {
+      if (run.stage !== 'trench' || run.in2 < 1.5) return;
+      /* the walls are straight pieces, so their edge dips by up to 0.035 */
+      const far = 1 + Math.abs(run.x0),
+        seen = run.y + ((-0.035 - run.y) * (far - 1 + belt)) / far;
+      assert.ok(hull - 1500 < seen, 'seed ' + seed + ': the belt shows over ' + seen);
+    });
+});
+
 test('the wingmen fly smoothly', () => {
   const dt = 1 / 60;
   for (let seed = 1; seed <= 25; seed++) {
