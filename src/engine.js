@@ -38,7 +38,9 @@
     COST = { stormfront: 10, eventstream: 9, bowshock: 5, broken: 20, disc: 13, city: 13 },
     ROOM = 13,
     FAINT = 48000,
-    TWIST = 3;
+    TWIST = 3,
+    /* the water a space gate throws out, when it opens 0.25 as wide as it is far */
+    PLUME = 4.5;
   /* the switch "Reduce flashing" where nobody has set it: off, the full effect. create(canvas, { calm: true }) starts with it on */
   const CALM = false;
 
@@ -191,6 +193,355 @@
     if (!st.lull && dt) st.turn = (Math.abs(f.tw) - Math.abs(was)) / dt;
     f.roll += st.twR * g * (1 - quiet(st)) * dt;
   }
+
+  /* ---- the space gate ---- pure, like the flight above. The gate turns in space about an axis of its own. A tap makes its
+     thrusters stop it, wherever it then stands, and it dials: the ring of symbols turns to seven of them, one way and the other,
+     and at each a chevron locks. Then the surface bursts in from the rim, water is thrown out to the front and falls back, and
+     what stays is a pool standing upright. Another tap shuts it, and the thrusters set the gate turning again.
+     Times are seconds at this place. An address is 7 of 39 symbols, its chevrons are 7 of 9 */
+  const GATE = (() => {
+    const SYMBOL = (2 * Math.PI) / 39,
+      CHEVRON = (2 * Math.PI) / 9,
+      TURN = [1.1, 1, 0.88, 0.78, 0.7, 0.66, 0.8] /* the ring on its way to a symbol */,
+      REST = [
+        0.34, 0.3, 0.26, 0.23, 0.21, 0.21, 0.4,
+      ] /* and standing there, while a chevron locks */,
+      FAR = [95, 88, 80, 74, 68, 64, 74] /* degrees it goes at least */,
+      BRAKE = 2.6,
+      FIRST = 1.15 /* the dialing begins while the gate still brakes */,
+      SHUT = 1.7,
+      START = 1.5 /* after the tap that shuts it, it starts to turn */,
+      FADE = 0.8 /* with reduced motion the surface only fades */,
+      BURST = 3.1,
+      /* the thrusters' bursts, as shares of BRAKE. For the start the same the other way round */
+      PULSE = [
+        [0, 0.33],
+        [0.42, 0.65],
+        [0.74, 0.87],
+        [0.94, 1],
+      ];
+    const stops = [];
+    let DIALED = FIRST;
+    TURN.forEach((t, i) => {
+      stops.push(DIALED + t);
+      DIALED += t + REST[i];
+    });
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+      cross = (a, b) => [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+      ],
+      sum = (...l) => [0, 1, 2].map((i) => l.reduce((s, [v, k]) => s + v[i] * k, 0)),
+      unit = (v) => sum([v, 1 / Math.hypot(...v)]);
+    /* from standing to standing, 0 to 1: the ring gathers speed, runs, and brakes a little harder */
+    const UP = 0.34,
+      DOWN = 0.24,
+      ALL = 1 - (UP + DOWN) / 2,
+      ramp = (u) => u * u * u * (1 - u / 2);
+    const way = (x) =>
+        x <= 0
+          ? 0
+          : x >= 1
+            ? 1
+            : (x < UP
+                ? UP * ramp(x / UP)
+                : x < 1 - DOWN
+                  ? x - UP / 2
+                  : ALL - DOWN * ramp((1 - x) / DOWN)) / ALL,
+      pace = (x) =>
+        x <= 0 || x >= 1 ? 0 : (smooth(0, UP, x) * (1 - smooth(1 - DOWN, 1, x))) / ALL;
+
+    /* The gate of a place. Half of them tumble end over end, and are edge-on for a moment twice in a turn. The axis of the
+       others points nearer to us: their opening swings round and never closes. A few of those have their back to us */
+    function make({ pos, dial }) {
+      const R = GEN.rng(dial.seed ^ 0x2f6b1d),
+        v = unit(sum([pos, -1])),
+        u = unit(sum([[0, 1, 0], 1], [v, -v[1]])),
+        s = cross(u, v),
+        over = R.chance(0.5),
+        back = R.chance(0.22) ? -1 : 1,
+        a = 0.44 + 0.6 * dial.lean - 0.1,
+        h = R.r(0, 6.283);
+      const axis = over
+          ? unit(sum([u, 1], [s, dial.way * dial.lean * 0.6], [v, dial.tip]))
+          : sum([v, Math.cos(a)], [s, Math.sin(a) * Math.cos(h)], [u, Math.sin(a) * Math.sin(h)]),
+        b = over ? 1.57 - 0.5 * Math.abs(dial.tip) : 1.25 - a - 0.5 * Math.abs(dial.tip),
+        e = unit(sum([v, 1], [axis, -dot(axis, v)])),
+        Y = sum([axis, back * Math.cos(b)], [e, back * Math.sin(b)]),
+        Z = unit(cross(axis, Y)),
+        X = cross(Y, Z);
+      const rate = dial.way * (0.13 + 0.06 * dial.lean);
+      return {
+        seed: dial.seed,
+        axis,
+        frame: [X, Y, Z],
+        /* the axis as the gate itself sees it */
+        om: [dot(axis, X) * dial.way, dot(axis, Y) * dial.way, 0],
+        rate,
+        mode: 'rest' /* or dial: everything from the tap on */,
+        at: 0,
+        /* the angle then: it opens up as we arrive */
+        from: -dial.way * (over ? R.r(1.2, 1.35) : R.r(1.6, 2.1)),
+        v0: 0,
+        start: 0 /* seconds its thrusters take to set it turning */,
+        shut: -1e9,
+        ring: 0,
+        stops: [],
+        symbols: [],
+        chevrons: [],
+        calls: 0,
+        calm: 0,
+        still: false,
+        level: 0,
+      };
+    }
+    /* how far round its axis it is, and how fast that goes */
+    const angle = (g, t) => {
+        const x = t - g.at;
+        if (g.still || (g.mode === 'rest' && x <= 0)) return g.from;
+        if (g.mode === 'dial') {
+          const y = Math.min(x, g.brake);
+          return g.brake ? g.from + g.v0 * (y - (y * y) / (2 * g.brake)) : g.from;
+        }
+        return g.from + g.rate * (x < g.start ? (x * x) / (2 * g.start) : x - g.start / 2);
+      },
+      speed = (g, t) => {
+        const x = t - g.at;
+        if (g.still || (g.mode === 'rest' && x < 0)) return 0;
+        if (g.mode === 'dial') return x < g.brake ? g.v0 * (1 - x / g.brake) : 0;
+        return g.rate * (x < g.start ? x / g.start : 1);
+      };
+    /* its x, its own axis and its z, in the world */
+    const pose = (g, t) => {
+      const a = angle(g, t),
+        c = Math.cos(a),
+        s = Math.sin(a);
+      return g.frame.map((q) =>
+        sum([q, c], [cross(g.axis, q), s], [g.axis, dot(g.axis, q) * (1 - c)]),
+      );
+    };
+    /* The thrusters, 0 to 1. Gas goes out the way the rim moves to stop it, more than 0, and the other way to start it */
+    const thrust = (g, t) => {
+      const long = g.mode === 'dial' ? g.brake : g.start,
+        x = (t - g.at) / long;
+      if (g.still || !long || x <= 0 || x >= 1) return 0;
+      const y = g.mode === 'dial' ? x : 1 - x;
+      for (const [a, b] of PULSE)
+        if (y > a && y < b) {
+          const edge = Math.min(0.06, (b - a) * long * 0.4);
+          const k = smooth(0, edge, (y - a) * long) * smooth(0, edge, (b - y) * long);
+          return g.mode === 'dial' ? k : -k;
+        }
+      return 0;
+    };
+    /* what there is to see of it, all numbers from 0 to 1 unless it says otherwise */
+    function look(g, t) {
+      const o = {
+        phase: 'dark',
+        surface: 0,
+        hole: 0 /* radius of what the burst has not covered yet */,
+        churn: 0,
+        calmed: 99 /* seconds since the water fell back in */,
+        ring: g.ring,
+        spin: 0,
+        power: 0,
+        chevrons: [0, 0, 0, 0, 0, 0, 0, 0, 0],
+        symbols: [0, 0, 0, 0, 0, 0, 0],
+        active: -1,
+        slide: 0,
+        plume: null,
+      };
+      const lit = (k) => {
+        o.power = k;
+        g.chevrons.forEach((c, i) => (o.chevrons[c] = k));
+        o.symbols.fill(0.8 * k);
+      };
+      if (g.still) {
+        const x = smooth(0, FADE, t - g.at),
+          to = g.mode === 'dial' ? 1 : 0;
+        o.surface = g.level + (to - g.level) * x;
+        o.phase = t - g.at < FADE ? (to ? 'burst' : 'shutting') : to ? 'open' : 'dark';
+        lit(o.surface);
+        return o;
+      }
+      if (g.mode === 'rest') {
+        const x = t - g.shut;
+        if (x >= SHUT) return o;
+        o.phase = 'shutting';
+        o.surface = 1 - Math.min(1, Math.max(0, x / (SHUT - 0.25)));
+        o.power = 1 - smooth(0.3, 1.3, x);
+        g.chevrons.forEach((c, i) => {
+          const k = 1 - smooth(0.25 + 0.14 * (6 - i), 0.55 + 0.14 * (6 - i), x);
+          o.chevrons[c] = k;
+          o.symbols[i] = 0.8 * k;
+        });
+        return o;
+      }
+      const x = t - g.at,
+        b = x - DIALED;
+      o.phase = b < 0 ? 'dialing' : b < BURST ? 'burst' : 'open';
+      o.power = smooth(0.2, 1.1, x);
+      for (let i = 0; i < 7; i++) {
+        const u = x - stops[i],
+          p = (u + TURN[i]) / TURN[i];
+        if (p <= 0) break;
+        const was = i ? g.stops[i - 1] : g.ring;
+        o.ring = was + (g.stops[i] - was) * way(p);
+        o.spin = (Math.abs(g.stops[i] - was) * pace(p)) / TURN[i];
+        if (u <= 0) break;
+        /* the chevron draws out, snaps home, and its light comes on as it does */
+        o.active = g.chevrons[i];
+        o.slide = smooth(0, 0.08, u) * (1 - smooth(0.11, 0.17, u));
+        const k = smooth(0.11, 0.2, u);
+        o.chevrons[g.chevrons[i]] = k * (1 + 0.7 * Math.exp(-(u - 0.11) * 5));
+        o.symbols[i] = k * (0.8 + 0.2 * Math.exp(-(u - 0.11) * 3));
+      }
+      if (b <= 0) return o;
+      const c = g.calm;
+      o.surface = 1;
+      o.hole = b < 0.45 ? 0.84 * (1 - Math.pow(b / 0.45, 1.6)) : 0;
+      o.churn =
+        smooth(0, 0.15 + 0.6 * c, b) * Math.exp(-Math.max(0, b - 0.9) * 0.95) * (1 - 0.45 * c);
+      o.calmed = b - 2.45;
+      const y = b - 0.2;
+      if (y > 0 && y < 2.65) {
+        const out = 1 - Math.exp(-y / 0.3),
+          home = smooth(1.0, 2.6, y);
+        o.plume = {
+          t: y,
+          length: 0.06 + 2.02 * out * (1 - Math.pow(home, 1.15)),
+          light: smooth(0, 0.12 + 0.75 * c, y) * (1 - smooth(2.3, 2.65, y)) * (1 - 0.42 * c),
+          torn: smooth(0.7, 2.3, y),
+        };
+      }
+      return o;
+    }
+    /* A tap. What it set off takes this many seconds to be seen, 0 when it is busy and the tap is only taken */
+    function tap(g, t) {
+      const { phase, ring, surface } = look(g, t);
+      if (phase !== 'dark' && phase !== 'open') return 0;
+      const a = angle(g, t),
+        v = speed(g, t);
+      if (phase === 'dark') {
+        Object.assign(g, {
+          mode: 'dial',
+          at: t,
+          from: a,
+          v0: v,
+          brake: BRAKE * Math.min(1, v / g.rate),
+          ring: ring % (2 * Math.PI),
+          level: surface,
+          calls: g.calls + 1,
+        });
+        address(g);
+        return g.still ? FADE : DIALED + BURST + 4;
+      }
+      Object.assign(g, {
+        mode: 'rest',
+        at: g.still ? t : t + START,
+        from: a,
+        start: BRAKE,
+        shut: t,
+        ring,
+        level: surface,
+      });
+      return g.still ? FADE : START + BRAKE;
+    }
+    function address(g) {
+      const R = GEN.rng((g.seed + g.calls * 7919) >>> 0),
+        [X, , Z] = pose(g, g.at + g.brake),
+        up = (c) => X[1] * Math.cos(c * CHEVRON) + Z[1] * Math.sin(c * CHEVRON);
+      let top = 0;
+      for (let c = 1; c < 9; c++) if (up(c) > up(top)) top = c;
+      /* from both sides up to the one on top. The two below it stay dark */
+      const side = R.sign();
+      g.chevrons = [3, -3, 2, -2, 1, -1, 0].map((c) => (top + side * c + 9) % 9);
+      g.symbols = [];
+      g.stops = [];
+      let at = g.ring,
+        turn = R.sign();
+      g.chevrons.forEach((c, i) => {
+        const way = (j) => {
+          const d = (turn * (c * CHEVRON - (j + 0.5) * SYMBOL - at)) % (2 * Math.PI);
+          return d < 0 ? d + 2 * Math.PI : d;
+        };
+        const near = Array.from({ length: 39 }, (_, j) => j)
+            .filter((j) => !g.symbols.includes(j))
+            .map((j) => [way(j), j])
+            .filter(([d]) => d >= (FAR[i] * Math.PI) / 180)
+            .sort((a, b) => a[0] - b[0]),
+          [d, j] = near[Math.floor(R() * 3)];
+        g.symbols.push(j);
+        g.stops.push((at += turn * d));
+        turn = -turn;
+      });
+    }
+    /* once a frame, for the two switches. Reduced motion stops it where it is, with its surface there or not */
+    function step(g, t, dt, calm, still) {
+      g.calm = clamp(calm ? 1 : 0, g.calm - dt * 2, g.calm + dt * 2);
+      if (still === g.still) return;
+      const { surface, ring } = look(g, t),
+        from = angle(g, t),
+        open = g.mode === 'dial';
+      Object.assign(g, { from, still, ring, brake: 0, start: 0 });
+      if (still) Object.assign(g, { at: t, level: surface });
+      else if (open)
+        Object.assign(g, { at: t - DIALED - BURST - 9, v0: 0, stops: g.stops.map(() => ring) });
+      else Object.assign(g, { at: t, start: BRAKE, shut: t - SHUT });
+    }
+    /* the same as numbers for its programs */
+    const uniforms = (g, t) => {
+      const o = look(g, t),
+        [X, Y, Z] = pose(g, t),
+        p = o.plume,
+        dim = 1 - 0.5 * g.calm,
+        gas = Array.from({ length: 8 }, (_, i) => dim * thrust(g, t - i * 0.07)),
+        sign = gas.find((x) => x) || 0,
+        smear = smooth(0.5 - 0.3 * g.calm, 1.9 - 1.1 * g.calm, o.spin),
+        /* flashing reduced, a lit symbol goes dim while the ring carries it along */
+        lamp = 1 - 0.92 * g.calm * smear;
+      /* the last one also says which way, when there is anything */
+      if (sign) gas[7] = Math.sign(sign) * Math.max(Math.abs(gas[7]), 1e-4);
+      return {
+        rot: [X[0], Y[0], Z[0], X[1], Y[1], Z[1], X[2], Y[2], Z[2]],
+        front: Y,
+        plume: p,
+        light: o.surface * (o.hole ? 1 - o.hole : 1) * (1 + 0.8 * o.churn),
+        body: {
+          uPar: [o.surface, o.hole, o.ring, smear],
+          uGa: [o.active, 0.034 * o.slide, o.calmed, p ? p.light * Math.min(1, p.length) : 0],
+          uCh: [...o.chevrons, o.power, p ? p.light : 0, p ? p.length : 0],
+          uSy: [
+            ...o.symbols.map((k, i) => (k > 0 ? g.symbols[i] + Math.min(k * lamp, 0.99) : -1)),
+            o.churn,
+          ],
+          uOm: g.om,
+          uJt: gas,
+        },
+      };
+    };
+    return {
+      make,
+      tap,
+      step,
+      look,
+      pose,
+      angle,
+      speed,
+      thrust,
+      uniforms,
+      DIALED,
+      BURST,
+      SHUT,
+      START,
+      BRAKE,
+      FADE,
+      stops,
+      CHEVRON,
+      SYMBOL,
+    };
+  })();
 
   function create(canvas, opts) {
     const gl = canvas.getContext('webgl2', {
@@ -364,7 +715,11 @@
       /* the programs a place needs: the battle station's weapon, its end and its trench are programs of their own */
       parts = (w) =>
         w.props.flatMap((p) =>
-          p.id === 'battle' ? [p.id, 'laser', 'blast', 'sparks', ...RUN] : [p.id],
+          p.id === 'battle'
+            ? [p.id, 'laser', 'blast', 'sparks', ...RUN]
+            : p.id === 'gate'
+              ? [p.id, 'plume']
+              : [p.id],
         ),
       whirl = (p) => p.id === 'wormhole' && p.par[0] > 0.5;
     /* What a tap sets off. Times are seconds at this place, kept in world.fx.
@@ -916,6 +1271,12 @@
       parts(w).map(propProg);
       const hole = w.props.find(whirl);
       w.fx = { fire: -1e9, over: -1, open: !!hole && !hole.shut, at: -1e9, until: 0 };
+      q.low = null;
+      const gate = w.props.find((p) => p.id === 'gate');
+      if (gate) {
+        w.fx.gate = GATE.make(gate);
+        w.fx.gate.still = cfg.reduce;
+      }
       let sn = 0;
       for (const s of w.streams) {
         s.first = sn;
@@ -1019,6 +1380,7 @@
       jump: null,
       thin: false,
       back: null /* the tier to return to after a dear place */,
+      low: null /* and the one a space gate opens in */,
     };
     function size() {
       const r = canvas.getBoundingClientRect();
@@ -1220,7 +1582,8 @@
         gone = ba > GONE,
         gun = gone ? null : ov < 0 ? weapon(fxT - w.fx.fire) : strain(w.fx.over - w.fx.fire, ov),
         boom = blast(ba);
-      const base = w.props.find((p) => p.id === 'battle');
+      const base = w.props.find((p) => p.id === 'battle'),
+        gate = w.fx.gate && GATE.uniforms(w.fx.gate, cfg.reduce ? st.since : t);
       const V = { uAxis: axis, uBasis: basis, uTan: tan, uRes: [W, H], uT: t, uNoise: noise };
       const rocks = w.rocks && groups.length,
         ms = rocks ? msaa() : null;
@@ -1392,7 +1755,7 @@
               uB: B,
               uR: p.r,
               uPx: px,
-              uRot: turn(p.n, p.phase + t * p.spin).rot,
+              uRot: p.dial ? gate.rot : turn(p.n, p.phase + t * p.spin).rot,
               uL: L,
               uSun: sun.light,
               uAmbC: w.amb,
@@ -1401,9 +1764,32 @@
               uSeed: p.seed == null ? (w.seed % 97) * 0.37 : p.seed,
               uSky: skyCube.t,
               ...(p.cols ? { uC1: p.cols[0], uC2: p.cols[1], uC3: p.cols[2] } : {}),
+              ...(p.dial && gate.body),
             })
           )
             quad();
+          /* the water it throws out, in a box of its own: a ball round the middle of it */
+          if (p.dial && gate.plume) {
+            const { t: age, length, light, torn } = gate.plume,
+              mid = length * 0.56;
+            if (
+              use(propProg('plume'), {
+                ...V,
+                uC: add(
+                  c,
+                  gate.front.map((x) => x * mid * p.r),
+                ),
+                uB: p.r * Math.hypot(0.98, length * 0.62 + 0.06),
+                uR: p.r,
+                uRot: gate.rot,
+                uL: L,
+                uPar: [age, length, light, torn],
+                uGlow: [mid, w.fx.gate.calm, 0],
+                uSeed: (w.fx.gate.seed % 97) * 0.37 + w.fx.gate.calls * 3.1,
+              })
+            )
+              quad();
+          }
           continue;
         }
         const ext = b.r * Math.max(1 + b.atmH * 4.6, b.ring ? b.ring.out * 1.01 : 1.002);
@@ -1688,7 +2074,7 @@
           k.size,
           k.kind,
           k.c,
-          k.g * (1 - clamp(hump * 1.6, 0, 1)),
+          k.g * (k.of === 'gate' ? gate.light : 1) * (1 - clamp(hump * 1.6, 0, 1)),
           1,
           k.kind === 3 ? 10 : 0,
         );
@@ -2013,14 +2399,15 @@
       if (opts.onPhase) opts.onPhase(p, st);
     };
     /* a place is not left while something in it is still going off, nor in the second after. The explosion holds only the
-       flight's own timing, for its first two seconds: Engage goes at once */
-    const busy = () => !cfg.reduce && st.since < st.world.fx.until;
+       flight's own timing, for its first two seconds: Engage goes at once. So it does from a gate, which takes its time and
+       can be left in the middle of anything */
+    const busy = () => (!cfg.reduce || st.world.fx.gate) && st.since < st.world.fx.until;
     function engage() {
       if (st.phase === 'loc') {
         /* a trench run is too long to wait for, and there is no way to jump from inside a trench, nor while the flight back still
            moves the camera: dip to black, then warp */
         if (st.world.run && !st.world.run.rest) go('fadeOut');
-        else if (busy() && st.world.fx.over < 0) st.leave = true;
+        else if (busy() && st.world.fx.over < 0 && !st.world.fx.gate) st.leave = true;
         else if (cfg.reduce) go('fadeOut');
         else {
           plan();
@@ -2036,14 +2423,15 @@
         go('fadeIn');
       }
     }
-    /* A tap on the picture, in page coordinates. Three things answer: the battle station fires, once in each place, and blows up
+    /* A tap on the picture, in page coordinates. Four things answer: the battle station fires, once in each place, and blows up
        if tapped again while it charges, and a tap on the groove round its middle starts the trench run; the ringed
-       station opens the wormhole beyond it; an open wormhole shuts. True when the tap landed on one of them, also when it has
-       nothing more to give, so the page can tell it from a tap on the sky. */
+       station opens the wormhole beyond it; an open wormhole shuts; a space gate dials, and shuts again. True when the tap landed on one of them, also when it has
+       nothing more to give, so the page can tell it from a tap on the sky. With reduced motion only the gate does */
     function tap(px, py) {
       const w = st.world,
         k = canvas.getBoundingClientRect();
-      if (dead || cfg.reduce || st.phase !== 'loc' || !k.width || !k.height) return false;
+      if (dead || (cfg.reduce && !w?.fx?.gate) || st.phase !== 'loc' || !k.width || !k.height)
+        return false;
       const x = (((px - k.left) / k.width) * 2 - 1) * tan[0],
         y = (1 - ((py - k.top) / k.height) * 2) * tan[1],
         d = nrm([0, 1, 2].map((i) => basis[i] * x + basis[3 + i] * y - basis[6 + i]));
@@ -2072,6 +2460,12 @@
       }
       if (!best) return false;
       const wait = (s) => (fx.until = Math.max(fx.until, t + s + 1));
+      if (best.id === 'gate') {
+        const s = GATE.tap(fx.gate, t);
+        if (s) wait(s);
+        if (s && fx.gate.mode === 'dial') sizePlume(best);
+        return true;
+      }
       if (best.id === 'battle') {
         const on = sub(
             add(
@@ -2123,6 +2517,7 @@
       fly(dt);
       if ((st.phase === 'loc' || st.phase === 'fadeOut') && st.world.run && !cfg.reduce)
         WARPRUN.step(st.world, dt, st.since, calmed());
+      if (st.world?.fx.gate) GATE.step(st.world.fx.gate, st.since, dt, calmed(), cfg.reduce);
       const e = TR[st.enter].dur,
         x = TR[st.exit].dur;
       if (st.phase === 'boot') {
@@ -2170,10 +2565,42 @@
     /* A transition costs several times what comes before it, more than can be noticed in time. So its size is settled as it begins,
        and the old one comes back when the warp takes over, or just before the place stands still */
     const heavy = (w) =>
-        (w.volume ? 28 : w.hole ? 16 : 0) + w.props.reduce((a, p) => a + (COST[p.id] || 0), 0),
+        (w.volume ? 28 : w.hole ? 16 : 0) +
+        w.props.reduce((a, p) => a + (COST[p.id] || (p.id === 'gate' && plume(p))), 0),
       load = (w, warp) => BOTH + (COST[warp.id] || 1) + heavy(w),
       share = () => Math.min(1, TIERS[q.tier]);
+    /* a gate that is left while it opens, or just before */
+    const plume = (p) => {
+      const g = st.world.fx.gate,
+        x = g ? st.since - g.at - GATE.DIALED : -9;
+      return g?.mode === 'dial' && !g.still && x > -2 && x < GATE.BURST
+        ? PLUME * (p.r / len(p.pos) / 0.25) ** 2
+        : 0;
+    };
+    /* A gate's plume lasts three seconds, too short for Auto to find the size for it. So that is settled at the tap, where nobody
+       sees it, and the old one comes back when the water has fallen in */
+    function sizePlume(p) {
+      if (!q.auto || perf.gpu == null) return;
+      const was = q.tier,
+        more = PLUME * (p.r / len(p.pos) / 0.25) ** 2 * (q.pace ?? 1) * ((W * H) / 2073600),
+        part = (i) => (Math.min(1, TIERS[i]) / share()) ** 2;
+      let i = was;
+      while (i && (perf.gpu + more) * part(i) > 16) i--;
+      if (i === was) return;
+      q.back ??= was;
+      q.low = q.tier = i;
+    }
     function sizeJump() {
+      const g = q.low != null && st.phase === 'loc' && st.world.fx.gate;
+      if (g && (g.mode !== 'dial' || st.since > g.at + GATE.DIALED + GATE.BURST)) {
+        /* unless Auto has gone on from there */
+        if (q.tier === q.low && q.back != null) {
+          q.tier = q.back;
+          q.back = null;
+          perf.slow = 0;
+        }
+        q.low = null;
+      }
       const on = st.phase === 'enter' || (st.phase === 'exit' && st.t < 0.8 * TR[st.exit].dur);
       if (!tq || !T || on === (q.jump != null)) return;
       if (!on) {
@@ -2445,5 +2872,5 @@
     canvas.addEventListener('webglcontextlost', lost);
     return api;
   }
-  window.WarpEngine = { create, planFlight, flyOn, pull, OLD_FLIGHT, WOUND };
+  window.WarpEngine = { create, planFlight, flyOn, pull, OLD_FLIGHT, WOUND, GATE };
 })();

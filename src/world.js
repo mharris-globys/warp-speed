@@ -1522,16 +1522,20 @@
       const d = R.r(5, 7.5),
         p = at(side * R.r(11, 16), R.r(-2, 5), d),
         r = d * R.r(0.18, 0.25),
-        n = norm(V.a(V.m(p, -1 / d), [R.sign() * R.r(0.25, 0.75), R.r(-0.25, 0.25), 0]));
-      w.props.push(
-        prop('gate', p, r, {
-          n,
-          B: 1.28,
-          phase: face(n, [1, 0, 0], [0, 1, 0]),
-          glow: [0.2, 0.6, 1],
-        }),
-      );
-      w.glows.push({ pos: p, size: (r / d) * 2.6, g: 0.16, c: [0.3, 0.62, 1.2], kind: 0 });
+        way = R.sign(),
+        lean = R.r(0.25, 0.75),
+        tip = R.r(-0.25, 0.25);
+      /* how it turns in space and what it dials are worked out from these: see the space gate in engine.js */
+      w.props.push(prop('gate', p, r, { B: 1.28, dial: { way, lean, tip, seed: w.seed } }));
+      /* the light of its surface, which is not there until someone dials */
+      w.glows.push({
+        pos: p,
+        size: (r / d) * 2.6,
+        g: 0.16,
+        c: [0.3, 0.62, 1.2],
+        kind: 0,
+        of: 'gate',
+      });
       if (R.chance(0.7)) low(rocky(), 12, R.r(42, 55), R.r(10, 14), R.r(-22, 22), 0.0014);
       else globe(any(), R.r(1.8, 2.8), -side * R.r(22, 30), R.r(-8, 6), R.r(9, 12));
     } else if (kind === 'city') {

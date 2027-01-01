@@ -9,6 +9,8 @@
     `
 uniform vec3 uC,uL,uSun,uAmbC,uGlow;uniform float uR,uB,uPx,uSeed;uniform mat3 uRot;uniform vec4 uPar;uniform samplerCube uSky;in vec3 vR;out vec4 o;
 vec4 N4(vec3 p){return texture(uNoise,p);}
+/* the same with the mip level named: an integrated GPU then leaves out the branches a pixel does not take */
+vec4 L4(vec3 p){return textureLod(uNoise,p,0.);}
 float hs(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 float bx(vec3 p,vec3 b){vec3 q=abs(p)-b;return length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.);}
 float b2(vec2 p,vec2 b){vec2 q=abs(p)-b;return length(max(q,0.))+min(max(q.x,q.y),0.);}
@@ -18,9 +20,9 @@ vec3 sky(vec3 d){vec4 c=texture(uSky,d);return (c.rgb*c.rgb+c.a*c.a)*2.;}
 bool ball(vec3 ro,vec3 d,float r,out float a,out float b){float k=dot(ro,d),h=k*k-dot(ro,ro)+r*r;a=b=0.;if(h<0.)return false;h=sqrt(h);a=max(-k-h,0.);b=-k+h;return b>0.;}
 `;
   /* sphere tracing with a pixel-wide soft edge, so no multisampling is needed. map() is inlined three times only. */
-  const MARCH = (steps, relax, own) => `
+  const MARCH = (steps, relax, own, flat) => `
 vec3 nor(vec3 p,float e){vec3 n=vec3(0.);for(int i=0;i<4;i++){vec3 k=.5773*(2.*vec3(((i+3)>>1)&1,(i>>1)&1,i&1)-1.);n+=k*map(p+k*e);}return normalize(n);}
-void main(){vec3 rd=normalize(vR),ro=uRot*(-uC)/uR,d=uRot*rd;o=vec4(0.);float t,te;if(!ball(ro,d,uB/uR,t,te))return;
+void main(){vec3 rd=normalize(vR),ro=uRot*(-uC)/uR,d=uRot*rd;o=vec4(0.);float t,te;if(!ball(ro,d,uB/uR,t,te))return;${flat ? `{float a=(-${flat}-ro.y)/d.y,b=(${flat}-ro.y)/d.y;t=max(t,min(a,b));te=min(te,max(a,b));}` : ''}
   float m=1e9,tm=t;for(int i=0;i<${steps};i++){float k=map(ro+d*t),q=k/(uPx*t+1e-6);if(q<m){m=q;tm=t;}if(q<.35)break;t+=k*${relax};if(t>te)break;}
   float cov=smoothstep(1.3,.35,m);if(cov>0.){vec3 p=ro+d*tm;vec3 n=nor(p,max(uPx*tm*.8,.0007)),L=uRot*uL;if(dot(n,d)>0.)n=normalize(n-d*dot(n,d)*1.02);
     float ao=1.,sh=1.,s=.02;for(int i=0;i<${own ? 3 : 15};i++){if(i<3){float h=.02+.05*float(i);ao-=max(h-map(p+n*h),0.)*(3.4-float(i));}else{float h=map(p+n*.006+L*s);sh=min(sh,h*14./s);s+=clamp(h,.012,.16);if(sh<.01)break;}}
@@ -30,9 +32,10 @@ void main(){vec3 rd=normalize(vR),ro=uRot*(-uC)/uR,d=uRot*rd;o=vec4(0.);float t,
 `;
   const NOX = `void extra(vec3 ro,vec3 d,float t,inout vec4 o){}`;
   const O = {};
-  /* own: the piece brings its own shade(p,L) instead of the short general shadow march */
-  const solid = (id, steps, relax, src, x, own) =>
-    (O[id] = { fs: PRE + src + (x || NOX) + MARCH(steps, relax, own) });
+  /* own: the piece brings its own shade(p,L) instead of the short general shadow march.
+     flat: nothing of it is further than this from the plane y = 0, so a ray need not look there */
+  const solid = (id, steps, relax, src, x, own, flat) =>
+    (O[id] = { fs: PRE + src + (x || NOX) + MARCH(steps, relax, own, flat) });
   const free = (id, src) => (O[id] = { fs: PRE + src });
 
   /* a world that has come apart. uPar: gap between halves (0 = a bite out of one side), heat, tint, bite size */
@@ -201,22 +204,119 @@ vec4 mat(vec3 p,vec3 n,float px,out vec3 em){float r=length(p.xz),lo=atan(p.z,p.
 `,
   );
 
-  /* a ring big enough to fly through, with something other than space inside it */
+  /* a ring big enough to fly through, and what fills it once someone has dialed. All it does over time is worked out in
+     engine.js, see the space gate there. y is its axis, angles run from x to z.
+     uPar: how much of the surface there is, the radius of the hole still in it, the angle of the ring of symbols, how fast
+     that turns. uGa: the chevron at work and how far it has moved, seconds since the surface came to rest, the plume's pull on the
+     back. uOm: the axis it turns about in space. uJt: what its thrusters gave just now and up to half a second ago, along the
+     way the rim moves, or less than 0 for against it.
+     uCh: the light of each of the nine chevrons, then that of the symbols, then the plume: its light, its length.
+     uSy: seven symbols, whole number and light, then how hard the surface is churning */
+  const GATE_U = `uniform vec4 uGa,uCh[3],uSy[2],uJt[2];uniform vec3 uOm;`;
   solid(
     'gate',
     64,
     0.86,
+    GATE_U +
+      `
+/* four thrusters on the rim, two and two across from each other, where it moves the most. Each can blow both ways along that
+   movement. s: which half, p: the place from the nozzle, x along the jet and y beside it */
+const vec3 NZ=vec3(.3495,0.,.9604);
+vec3 blow(float s){return normalize(vec3(s*uOm.y*NZ.z,-uOm.x*NZ.z,-s*uOm.y*NZ.x));}
+float map(vec3 p){float r=length(p.xz),y=abs(p.y);float d=b2(vec2(r-.90,y),vec2(.095,.050))-.008;d=max(d,-b2(vec2(r-.862,y-.060),vec2(.034,.012)));
+  /* inside the frame there is nothing nearer than the frame */
+  if(r<.80)return d;float lo=atan(p.z,p.x),id=floor(lo/TAU*9.+.5),k=lo-id*TAU/9.;vec2 a=r*vec2(cos(k),sin(k));
+  d=min(d,max(bx(vec3(a.x-.965,y,a.y),vec3(.058,.070,.080)),abs(a.y)-.036-(a.x-.90)*.42));float s=mod(id+9.,9.)==uGa.x?uGa.y:0.;
+  d=min(d,max(bx(vec3(a.x-.972-s,y,a.y),vec3(.062,.084,.070)),abs(a.y)-.012-(a.x-s-.905)*.30)-.003);
+  if(r<.93)return d;k=(.25-lo/TAU)*3.;k=(k-floor(k+.5))*TAU/3.;a=r*vec2(cos(k),sin(k));d=min(d,bx(vec3(a.x-1.085,y,a.y),vec3(.075,.045,.120))-.010);d=min(d,bx(vec3(a.x-1.17,y,abs(a.y)-.070),vec3(.040,.024,.024)));
+  vec3 e=vec3(abs(p.x),p.y,abs(p.z))-NZ;k=length(e);if(k>.16)return min(d,k-.07);vec3 J=blow(sign(p.x));float l=dot(e,J);r=length(e-J*l);l=abs(l);return min(d,min(max(r-.008-.30*max(l-.022,0.),l-.062),length(vec2(r,max(l-.020,0.)))-.025));}
+/* a symbol of our own, q from -1 to 1: part of a circle, a square or a diamond, a bar and a dot, put together by its number */
+float sign_(vec2 q,float i,float w){float a=hs(vec2(i,3.7)),b=hs(vec2(i,9.1)),c=hs(vec2(i,17.3));vec2 m=vec2(0.,(floor(a*3.)-1.)*.28),e=abs(q-m);int t=int(mod(i,3.));float d=abs((t==0?length(e):t==1?max(e.x,e.y)+.06:(e.x+e.y)*.76)-.52);
+  if(b<.34)d=max(d,q.y-m.y);else if(b<.68)d=max(d,m.y-q.y);else d=max(d,(a<.5?q.x:-q.x)-.1);
+  float x=(floor(c*3.)-1.)*.5;d=min(d,a+c<1.?max(abs(q.x-x),abs(q.y)-.86):max(abs(q.y-x*1.5),abs(q.x)-.8));d=min(d,length(q-vec2(b<.5?.72:-.72,c<.5?.62:-.62))-.10);return smoothstep(.13+w,.13-w,d);}
+vec4 mat(vec3 p,vec3 n,float px,out vec3 em){float r=length(p.xz),lo=atan(p.z,p.x),fl=abs(n.y);em=vec3(0.);
+  /* plates, scuffs and a worn edge */
+  float s=lo/TAU*72.,h=hs(vec2(floor(s),floor(r*26.)+7.*step(.5,fl)));vec4 g=L4(p*3.1),g2=L4(p*vec3(9.,2.,9.)+.3);vec3 al=mix(vec3(.026,.032,.044),vec3(.062,.069,.084),.25*h+.55*smoothstep(.25,.8,g.r))*(.72+.56*g2.g);
+  float seam=smoothstep(.0,.06,min(abs(fract(s)-.5),.5-abs(fract(s)-.5)))*step(.90,r);al*=mix(.72,1.,max(seam,step(r,.90)));al*=.55+.45*smoothstep(.0,.012,abs(r-.905));
+  /* the ring of symbols turns inside the frame. At speed they smear into a band */
+  float tr=smoothstep(.0335,.031,abs(r-.862))*step(.5,fl);if(tr>0.){float u=(lo-uPar.z)/TAU*39.,i=mod(floor(u),39.);vec2 q=vec2((fract(u)-.5)*TAU/39.*r,(r-.862))/.0255;float w=clamp(px/.0255*.8,.05,.5);
+    float k=sign_(q,i,w),bar=smoothstep(.10+w,.10,abs(abs(q.x)-2.72)*1.)*.5;float lv=0.;for(int j=0;j<7;j++){float v=uSy[j>>2][j&3];if(floor(v)==i)lv=fract(v)*1.02;}
+    float sm=uPar.w;k=mix(k,.27,sm*.75);bar*=1.-sm*.8;al=mix(al,vec3(.026,.030,.038)*(.8+.4*g2.r),tr);al+=vec3(.10,.11,.13)*(k+bar)*tr*(1.-lv);
+    em+=tr*(vec3(.30,.55,.85)*(k+bar*.4)*(.018+.20*uCh[2].y)+vec3(.55,.95,1.5)*lv*(k*1.5+.10));}
+  float id;vec2 a=pol(p.xz,9.,id);int c=int(mod(id+9.,9.)+.5);float lv=uCh[c>>2][c&3],sh=float(c)==uGa.x?uGa.y:0.;
+  float top=step(.0745,abs(p.y)),in_=abs(a.y)-.012-(a.x-sh-.905)*.30;float cv=smoothstep(.0,-.006,in_+.004)*smoothstep(.912,.918,a.x-sh)*smoothstep(1.032,1.026,a.x-sh)*top;
+  al=mix(al,vec3(.040,.019,.011)*(.7+.6*g2.g),cv);em+=cv*(vec3(1.9,.52,.07)*lv*(1.15+1.1*smoothstep(-.004,-.022,in_))+vec3(.030,.010,.003));
+  /* what a lit chevron throws on the frame around it */
+  em+=al*vec3(3.4,.95,.14)*lv*exp(-22.*length(vec2(max(abs(a.x-.97)-.05,0.),max(abs(a.y)-.02,0.))))*(1.-cv);
+  /* the surface lights the inner edge, the plume the whole side it is on */
+  vec2 ou=p.xz/r;vec3 W=vec3(.22,.62,1.25);em+=al*vec3(1.5,1.7,2.)*abs(uJt[0].x)*exp(-9.*length(vec3(abs(p.x),p.y*.6,abs(p.z))-NZ))*1.1;float S=uPar.x*(1.+1.2*uSy[1].w)*smoothstep(.95,.15,uPar.y);em+=al*W*S*(3.2*max(-dot(n.xz,ou),0.)*exp(-abs(p.y)*7.)+1.1*smoothstep(.97,.80,r)*fl);em+=W*S*.10*smoothstep(.812,.80,r);
+  if(uCh[2].z>0.){float I=0.;for(int k=0;k<4;k++){vec3 l=vec3(0.,uCh[2].w*(.12+.27*float(k)),0.)-p;float d2=dot(l,l);I+=max(dot(n,l)+.12*sqrt(d2),0.)/(d2*sqrt(d2)+.10);}em+=(al*1.3+.02)*vec3(.55,.95,1.5)*I*uCh[2].z*.62;}
+  return vec4(al,.05+.07*smoothstep(.25,.8,g.r));}`,
     `
-float map(vec3 p){float r=length(p.xz),y=abs(p.y);float d=b2(vec2(r-.90,y),vec2(.095,.050))-.008;d=max(d,-b2(vec2(r-.862,y-.060),vec2(.030,.014)));float id;vec2 a=pol(p.xz,9.,id);
-  d=min(d,max(bx(vec3(a.x-.955,y,a.y),vec3(.062,.074,.080)),abs(a.y)-.034-(a.x-.90)*.42));a=pol(p.xz.yx,3.,id);d=min(d,bx(vec3(a.x-1.085,y,a.y),vec3(.075,.045,.120))-.010);d=min(d,bx(vec3(a.x-1.17,y,abs(a.y)-.070),vec3(.040,.024,.024)));return d;}
-vec4 mat(vec3 p,vec3 n,float px,out vec3 em){float r=length(p.xz),lo=atan(p.z,p.x);float s=lo/TAU*39.;float h=hs(vec2(floor(s),floor(r*40.)));vec3 al=vec3(.150,.158,.172)*(.75+.5*h)*(.8+.4*N4(p*4.).r);em=vec3(0.);
-  float tr=smoothstep(.030,.024,abs(r-.862))*step(.5,abs(n.y));float gl=step(.16,abs(fract(s)-.5))*0.+smoothstep(.34,.28,abs(fract(s)-.5))*step(.42,hs(vec2(floor(s),floor((r-.834)*130.)))+.15*step(.1,fract(s*3.)));em+=vec3(.20,.62,1.)*tr*gl*.55;al*=1.-.4*tr;
-  float id;vec2 a=pol(p.xz,9.,id);float cv=smoothstep(.022,.014,abs(a.y)-(a.x-.90)*.20)*smoothstep(.905,.92,a.x)*smoothstep(1.018,1.0,a.x)*step(.065,abs(p.y));em+=vec3(1.7,.42,.06)*cv*1.5;
-  em+=vec3(.25,.7,1.3)*smoothstep(1.198,1.206,length(p.xz))*.9;em+=vec3(.10,.34,.60)*smoothstep(.84,.80,r)*.9;return vec4(al,.16);}`,
-    `void extra(vec3 ro,vec3 d,float t,inout vec4 o){float s=-ro.y/d.y;if(s<0.||s>t)return;vec3 p=ro+d*s;float r=length(p.xz);if(r>.82)return;
-  vec2 q=p.xz;float a=atan(q.y,q.x);vec3 k=vec3(q*.55,uT*.045);vec4 n1=N4(k),n2=N4(k*2.3+vec3(.3,.1,uT*.03));float rip=sin(r*30.-uT*2.2+n1.r*9.)*.5+.5;vec2 g=(vec2(n1.r,n1.g)-.5)*.9+(vec2(n2.g,n2.r)-.5)*.6+q/max(r,.01)*(rip-.5)*.18;
-  vec3 n=normalize(vec3(g.x,1.2,g.y)*vec3(1.,-sign(d.y),1.));float f=pow(1.-abs(dot(n,d)),3.);float ca=pow(clamp(1.-abs(n2.r-.5)*5.5,0.,1.),3.)+.5*pow(clamp(1.-abs(n1.g-.5)*6.,0.,1.),4.);
-  vec3 c=mix(vec3(.010,.085,.26),vec3(.05,.34,.80),smoothstep(.25,.75,n1.r))+vec3(.45,.85,1.15)*ca*.55+vec3(.35,.65,1.)*f*.5+sky((reflect(d,n))*uRot)*.5;c+=vec3(.35,.75,1.2)*smoothstep(.55,.82,r)*.55+vec3(.5,.85,1.2)*exp(-r*r*7.)*.35;float al=smoothstep(.82,.812,r);o=mix(o,vec4(c,1.),al);}
+/* rings running out from the middle: fading ones after the plume has fallen in, and a few that never stop */
+void rings(float r,float n,out float h,out float sl){float w=uGa.z,a=r*27.-uT*2.1+n*3.;h=sin(a)*.5;sl=cos(a)*.34;if(w>0.){float e=exp(-w*.42)*smoothstep(w*.62+.06,w*.62-.10,r),b=r*38.-w*12.+n*2.;h+=sin(b)*e*1.3;sl+=cos(b)*e*2.3;}}
+/* the jets: gas that left the nozzle a moment ago is further out, wider and thinner, so a short burst is a puff that leaves */
+void jets(vec3 ro,vec3 d,float t,inout vec4 o){vec3 c=vec3(0.);for(int i=0;i<4;i++){vec2 s=vec2(i&1,i>>1)*2.-1.;vec3 A=NZ*vec3(s.x,1.,s.y),u=normalize(cross(uOm,A))*(uJt[1].w<0.?-1.:1.),w=ro-A-u*.055;
+    float b=dot(d,u),e=dot(u,w),k=dot(d,w),h=clamp((e-b*k)/max(1.-b*b,.02),0.,.46),z=h*b-k;if(z<0.||z>t)continue;vec3 q=w+d*z-u*h;float x=length(q),a=h/.46*6.999;int j=int(a);
+    float g=abs(mix(uJt[j>>2][j&3],uJt[(j+1)>>2][(j+1)&3],fract(a)));if(g<=0.)continue;float n=L4((A+u*h+q)*1.9-u*uT*1.1).g,wd=.008+.19*h*(.6+.8*n),sn=sqrt(max(1.-b*b,.05));
+    c+=g*(vec3(1.5,1.75,2.1)*exp(-x*x/(wd*wd*.16+1e-5))*exp(-h*13.)*2.2+vec3(.62,.76,.95)*exp(-x*x/(wd*wd))*(.25+1.1*smoothstep(.2,.8,n))*exp(-h*5.5)*.34/sn);}
+  o.rgb+=c;}
+void extra(vec3 ro,vec3 d,float t,inout vec4 o){if(uJt[1].w!=0.)jets(ro,d,t,o);float s=-ro.y/d.y;if(uPar.x<=0.||s<0.||s>t)return;vec3 p=ro+d*s;float r=length(p.xz);if(r>.82)return;
+  vec2 q=p.xz,u=q/max(r,.01);vec3 k=vec3(q*.55,uT*.045);vec4 n1=L4(k),n2=L4(k*2.3+vec3(.3,.1,uT*.03));float hole=uPar.y+(n2.g-.5)*.34*smoothstep(0.,.25,uPar.y)*smoothstep(.85,.6,uPar.y);if(uPar.y>0.&&r<hole-.02)return;
+  float h,sl;rings(r,n1.r,h,sl);float ch=uSy[1].w*(d.y>0.?1.-.55*uGa.w:1.);vec4 n3=L4(vec3(q*1.4,uT*.13));vec2 g=(vec2(n1.r,n1.g)-.5)*.8+(vec2(n2.g,n2.r)-.5)*.55+(vec2(n3.g,n3.a)-.5)*(.35+2.2*ch)+u*sl*.30;
+  /* from behind, the water that is out in front is missing: a hollow that turns as it is pulled through */
+  float dr=d.y>0.?uGa.w*smoothstep(.80,.10,r):0.;if(dr>0.){float an=atan(q.y,q.x)+4.2/(r+.25)-uT*2.6;g+=u*dr*1.9+vec2(-u.y,u.x)*dr*(.5+.9*sin(an*3.+n1.r*5.));}
+  vec3 n=normalize(vec3(g.x,1.15,g.y)*vec3(1.,-sign(d.y),1.));float f=pow(1.-abs(dot(n,d)),3.);vec3 R=reflect(d,n);
+  /* water lit from behind, and two lamps in it that the ripples bend: one high up, one low on the other side */
+  float l1=max(dot(R,uRot*vec3(.30,.76,.577)),0.),l2=max(dot(R,uRot*vec3(-.64,-.24,.73)),0.);
+  vec3 c=mix(vec3(.004,.038,.15),vec3(.022,.20,.56),smoothstep(.22,.78,n1.r+h*.10+(n2.g-.5)*.3))+vec3(.10,.40,.82)*pow(l1,5.)*.40+vec3(.75,1.05,1.25)*pow(l1,34.)*.85+vec3(.08,.34,.80)*pow(l2,9.)*.42
+    +vec3(.40,.80,1.1)*(.2+n2.r)*pow(clamp(.46+.62*h+(n3.g-.5)*1.1,0.,1.3),6.)*.30+vec3(.35,.65,1.)*f*.35;{vec4 b=textureLod(uSky,R*uRot,5.);c+=(b.rgb*b.rgb+b.a*b.a)*vec3(.35,.6,.75);}
+  c+=vec3(.20,.58,1.1)*(smoothstep(.62,.82,r)*.42+exp(-r*r*6.)*.16);
+  c*=1.-.65*dr*smoothstep(.5,.0,r);c+=ch*(vec3(.12,.42,.95)*(.15+n3.r)+vec3(.80,1.1,1.40)*smoothstep(.48,.85,n3.g*.6+n3.r*.4)*.75);
+  float al=smoothstep(.82,.812,r);if(uPar.y>0.){float e=r-hole;al*=smoothstep(-.02,.02,e);c+=vec3(1.,1.35,1.7)*(exp(-max(e,0.)*13.)*(.8+1.3*n3.g));}
+  /* shutting: it wears thin, first where it already is */
+  if(uPar.x<1.){float x=uPar.x*1.08-.62*n2.r-.35*n3.g*(1.-uPar.x)+.22*smoothstep(.40,.82,r)*uPar.x;al*=smoothstep(-.04,.34,x)*smoothstep(0.,.12,uPar.x);c=c*(.35+.65*uPar.x)+vec3(.25,.6,1.)*exp(-pow((x-.10)/.10,2.))*.35*uPar.x;}
+  o=mix(o,vec4(c,1.),al);}
+`,
+    false,
+    '.11',
+  );
+
+  /* what shoots out of it when it opens: water thrown forward, a neck and a head that rolls over itself, drawn in again.
+     Front is +y. uPar: seconds since it began, its length, its light, how far it has come apart. uGlow: where on the axis the
+     middle of its box is, and how far flashing is reduced */
+  free(
+    'plume',
+    `
+const vec3 W=vec3(.84,1.10,1.36);
+/* how wide it is at y */
+float wide(float y,float L){float s=y/L;return mix(.64,.30,smoothstep(0.,.50,s))+.24*exp(-pow((s-.76)/.17,2.));}
+void main(){vec3 rd=normalize(vR),ro=uRot*(-uC)/uR+vec3(0.,uGlow.x,0.),d=uRot*rd;o=vec4(0.);float L=uPar.y,T=uPar.x,a,b;
+  /* inside a cylinder round the axis, from the surface to a little past the head */
+  const float RM=.98;float A=dot(d.xz,d.xz),B=dot(ro.xz,d.xz),D=B*B-A*(dot(ro.xz,ro.xz)-RM*RM);if(D<0.)return;D=sqrt(D);a=(-B-D)/A;b=(-B+D)/A;float y0=(.01-ro.y)/d.y,y1=(L*1.16+.05-ro.y)/d.y;a=max(max(a,min(y0,y1)),0.);b=min(b,max(y0,y1));
+  /* the ring and the surface hide what is behind them */
+  float s=-ro.y/d.y;if(s>0.){float r=length(ro.xz+d.xz*s);if(r<1.)b=min(b,s);}if(b<=a)return;
+  float j=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))),st=.056,t=a+st*j,Tr=1.;vec3 c=vec3(0.),Ld=normalize(uRot*uL+vec3(0.,.5,0.));vec2 cr=vec2(.36,L*.74);
+  for(int i=0;i<40;i++){if(t>b||Tr<.06)break;vec3 p=ro+d*t;float r=length(p.xz),y=p.y,E=wide(y,L),cap=(y-L*.80)/(L*.22);if(cap>0.)E*=sqrt(max(1.-cap*cap,0.))+.02;
+    float e=r-E*1.36-.03;if(e>0.){t+=max(e*.75,st);continue;}
+    /* the head turns over: out at the front, back along the outside */
+    vec2 m=vec2(r,y)-cr;float w=exp(-dot(m,m)*7.)*(1.4+T*(2.2-1.2*uGlow.y))*smoothstep(.03,.34,r),cw=cos(w),sw=sin(w);m=cr+vec2(m.x*cw+m.y*sw,-m.x*sw+m.y*cw);vec3 q=vec3(p.xz/max(r,1e-3)*m.x,m.y-L*.92-T*.10).xzy;
+    /* the finer grain turns with it less, or it would be combed into streaks */
+    vec4 n=L4(q*.62+uSeed),n2=L4(mix(vec3(p.x,y-L*.92-T*.10,p.z),q,.35)*1.75+vec3(.3,T*.05,.1));float f=n.r*.62+n2.r*.38;
+    float x=E*(.50+1.15*f)-r+(n2.g-.5)*.26+(n2.b-.35)*.12-uPar.w*(.20+.55*smoothstep(.35,.75,n2.b))*.55;float k=smoothstep(-.015,.10,x),dr=0.;
+    /* drops torn off it */
+    if(k<.2&&y>L*.3&&x>-.34&&n.r>.40){vec4 n3=L4(vec3(p.x,y-L*.8-T*.12,p.z)*1.9+uSeed);float w=smoothstep(.66,.84,n3.a*.75+n3.g*.25)*smoothstep(-.34,-.05,x)*smoothstep(.40,.60,n.r);if(w>k){k=w*.8;dr=1.;}}
+    if(k<=.003){t+=clamp(-x*.55,st,.15);continue;}
+    /* which way it faces: how much thinner the water gets toward the light */
+    vec3 pl=p+Ld*.12;float al=1.-exp(-k*st*15.),l=al*Tr>.03?L4((q+Ld*.12)*.62+uSeed).r:n.r,x1=E*(.55+1.05*f)-r,x2=wide(pl.y,L)*(.55+1.05*(l*.62+n2.r*.38))-length(pl.xz);float sh=clamp(.42+(x1-x2)*4.0,0.,1.);sh*=.55+.9*n2.r;
+    /* deep folds stay dark, crests catch the light of the pool behind them */
+    sh=clamp(sh*(.35+1.5*smoothstep(.30,.66,n2.g*.5+n2.b*.25+n.b*.35))+.22*smoothstep(.5,.75,n2.g),0.,1.1);
+    float fo=smoothstep(.45,.80,n2.g*.60+n.g*.40+uPar.w*.06+.10*smoothstep(.10,.0,x));
+    /* flashing reduced: less between its bright and its dark places, as they race past */
+    sh=mix(sh,.42,.55*uGlow.y);fo=mix(fo,.35,.6*uGlow.y);
+    vec3 C=mix(vec3(.006,.045,.20),vec3(.045,.27,.74),sh)+W*fo*(.03+.50*sh*sh);C+=vec3(.10,.42,.95)*exp(-y*3.2)*.55+dr*vec3(.14,.34,.52);
+    c+=Tr*al*C;Tr*=1.-al;t+=st;}
+  float al=min((1.-Tr)/.94,1.);o=vec4(c*uPar.z,al*smoothstep(0.,.35,uPar.z));}
 `,
   );
 

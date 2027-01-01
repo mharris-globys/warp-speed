@@ -72,6 +72,293 @@ test('the taps have something to set off', () => {
   }
 });
 
+const { GATE } = WarpEngine,
+  dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  cross = (a, b) => [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+/** The space gate of a place, without a picture. facing: how much of its opening we see, 1 is all, less than 0 is its back. */
+function gateOf(seed) {
+  const prop = WORLDGEN.generate(seed, 'gate').props.find((p) => p.id === 'gate'),
+    far = Math.hypot(...prop.pos),
+    g = GATE.make(prop);
+  return { g, facing: (t) => -dot(GATE.pose(g, t)[1], prop.pos) / far };
+}
+const DIALED_AT = GATE.DIALED + GATE.BURST,
+  phaseOf = (g, t) => GATE.look(g, t).phase;
+
+test('before a tap the gate is dark, turns at one speed about one axis, and is rarely edge-on', () => {
+  let all = 0;
+  for (let seed = 1; seed <= 150; seed++) {
+    const { g, facing } = gateOf(seed),
+      round = (2 * Math.PI) / Math.abs(g.rate);
+    assert.ok(round > 30 && round < 50, seed + ': once round in ' + round);
+    let edge = 0;
+    for (let i = 0; i < 200; i++) {
+      const t = (i / 200) * round;
+      if (Math.abs(facing(t)) < 0.2) edge++;
+      assert.equal(GATE.speed(g, t), g.rate);
+      assert.equal(GATE.thrust(g, t), 0);
+    }
+    const { light, body, plume } = GATE.uniforms(g, 5);
+    assert.deepEqual([phaseOf(g, 5), light, body.uPar[0], plume], ['dark', 0, 0, null]);
+    assert.ok(body.uCh.every((x) => x === 0) && body.uSy.slice(0, 7).every((x) => x < 0));
+    assert.ok(edge / 200 <= 0.16, seed + ': edge-on for ' + edge / 2 + '% of a turn');
+    all += edge / 200;
+  }
+  assert.ok(all / 150 < 0.08, 'edge-on for ' + (all / 1.5).toFixed(1) + '% of the time');
+});
+
+test('the thrusters stop the gate where it is going, never backward, and blow the way its rim moves', () => {
+  const text = WARP_OBJECTS.gate.fs,
+    [x, , z] = text
+      .match(/const vec3 NZ=vec3\(([^)]+)\)/)[1]
+      .split(',')
+      .map(Number);
+  /* as in jets(): along the rim's movement where uJt is more than 0, against it where it is less */
+  assert.match(text, /cross\(uOm,A\)\)\*\(uJt\[1\]\.w<0\.\?-1\.:1\.\)/);
+  const nozzles = [
+    [x, 0, z],
+    [-x, 0, z],
+    [x, 0, -z],
+    [-x, 0, -z],
+  ];
+  const world = ([X, Y, Z], v) => [0, 1, 2].map((i) => X[i] * v[0] + Y[i] * v[1] + Z[i] * v[2]);
+  for (let seed = 1; seed <= 60; seed++) {
+    const { g } = gateOf(seed),
+      t0 = 2 + (seed % 7),
+      way = Math.sign(g.rate);
+    GATE.tap(g, t0);
+    const pulses = [];
+    /* dir: 1 while it brakes, -1 while it starts. after(t) is how fast it must go compared with before */
+    const watch = (from, to, dir) => {
+      let speed = Math.abs(GATE.speed(g, from)),
+        angle = GATE.angle(g, from),
+        on = false;
+      for (let t = from; t <= to; t += 1 / 240) {
+        const v = GATE.speed(g, t) * way,
+          a = GATE.angle(g, t),
+          gas = GATE.thrust(g, t);
+        assert.ok(v >= 0 && (a - angle) * way >= -1e-12, seed + ': turns back');
+        assert.ok((speed - v) * dir >= -1e-12, seed + ': the speed goes the wrong way');
+        assert.ok(gas * dir >= 0, seed + ': the jets push the wrong way');
+        if (gas && !on) pulses.push([t, 0]);
+        if (gas) pulses.at(-1)[1] = t;
+        on = !!gas;
+        [speed, angle] = [v, a];
+        if (!gas || v < 1e-3) continue;
+        /* what the four push adds up to, against the turning or with it, and each jet along its own rim */
+        const now = GATE.pose(g, t),
+          next = GATE.pose(g, t + 1e-4);
+        let push = 0;
+        for (const r of nozzles) {
+          const out = world(now, cross(g.om, r)).map((c) => c * Math.sign(gas)),
+            rim = world(next, r).map((c, i) => c - world(now, r)[i]);
+          assert.ok(
+            (dot(out, rim) * dir) / Math.hypot(...out) / Math.hypot(...rim) > 0.99,
+            seed + ': a jet is not along the rim',
+          );
+          push -= dot(cross(world(now, r), out), g.axis) * way;
+        }
+        assert.ok(
+          push * dir < 0,
+          seed + ': the jets do not ' + (dir > 0 ? 'brake' : 'start') + ' it',
+        );
+      }
+    };
+    watch(t0, t0 + GATE.BRAKE + 1, 1);
+    const long = pulses.map(([a, b]) => b - a);
+    assert.equal(long.length, 4);
+    assert.ok(
+      long.every((l, i) => !i || l < long[i - 1]),
+      'the later bursts are not shorter',
+    );
+    assert.ok(
+      Math.abs(pulses[3][1] - t0 - GATE.BRAKE) < 0.03,
+      'the last burst ends with the turning',
+    );
+    const stood = GATE.pose(g, t0 + GATE.BRAKE);
+    assert.deepEqual(GATE.pose(g, t0 + 30), stood, 'it moves after it stopped');
+    /* and the other way round after it is shut */
+    const t1 = t0 + 40;
+    assert.ok(GATE.tap(g, t1) > 0);
+    assert.deepEqual(GATE.pose(g, t1 + GATE.START), stood);
+    watch(t1, t1 + GATE.START + GATE.BRAKE + 1, -1);
+    assert.equal(GATE.speed(g, t1 + 20), g.rate, 'it does not turn as it did');
+    assert.equal(pulses.length, 8);
+  }
+});
+
+test('a tap dials seven symbols, one way and the other, and a chevron locks over each', () => {
+  assert.ok(GATE.DIALED > 7 && GATE.DIALED < 9.5);
+  const gaps = GATE.stops.slice(1, 6).map((s, i) => s - GATE.stops[i]);
+  assert.ok(
+    gaps.every((x, i) => !i || x < gaps[i - 1]),
+    'the later locks are not quicker',
+  );
+  for (let seed = 1; seed <= 60; seed++) {
+    const { g } = gateOf(seed);
+    GATE.tap(g, 5);
+    assert.equal(new Set(g.symbols).size, 7);
+    assert.equal(new Set(g.chevrons).size, 7);
+    let last = 0;
+    GATE.stops.forEach((s, i) => {
+      const o = GATE.look(g, 5 + s + 0.005),
+        moved = o.ring - last,
+        off =
+          (o.ring + (g.symbols[i] + 0.5) * GATE.SYMBOL - g.chevrons[i] * GATE.CHEVRON) /
+          (2 * Math.PI);
+      assert.ok(Math.abs(off - Math.round(off)) < 1e-9, 'the symbol is not under its chevron');
+      assert.ok(Math.abs(moved) > 1, 'the ring hardly turns');
+      if (i) assert.ok(moved * (last - (i > 1 ? g.stops[i - 2] : 0)) < 0, 'twice the same way');
+      assert.equal(o.spin, 0);
+      last = o.ring;
+      const lit = (t) => GATE.look(g, t).chevrons.filter((c) => c > 0.9).length;
+      assert.deepEqual([lit(5 + s), lit(5 + s + 0.2)], [i, i + 1]);
+      assert.ok(GATE.look(g, 5 + s + 0.09).slide > 0.9 && GATE.look(g, 5 + s + 0.2).slide === 0);
+    });
+    /* smooth: no symbol passes so fast that it seems to stand or run backward at 60 frames a second */
+    for (let t = 5; t < 5 + GATE.DIALED; t += 1 / 60) {
+      const step = Math.abs(GATE.look(g, t + 1 / 60).ring - GATE.look(g, t).ring);
+      assert.ok(step < 0.42 * GATE.SYMBOL, seed + ': ' + step / GATE.SYMBOL + ' symbols a frame');
+    }
+  }
+});
+
+test('then the surface bursts in, the water goes out and comes back, and what stays calms down', () => {
+  const { g } = gateOf(7),
+    t0 = 4 + GATE.DIALED;
+  GATE.tap(g, 4);
+  assert.equal(GATE.speed(g, t0), 0, 'it bursts before it stands');
+  let far = 0,
+    seen = 0,
+    hole = 1;
+  for (let b = 0.01; b < GATE.BURST; b += 1 / 60) {
+    const o = GATE.look(g, t0 + b);
+    assert.equal(o.phase, 'burst');
+    assert.ok(o.hole <= hole);
+    hole = o.hole;
+    if (!o.plume) continue;
+    seen += 1 / 60;
+    far = Math.max(far, o.plume.length);
+  }
+  assert.ok(far > 1.7 && far < 2.2, 'it reaches ' + far + ' radii');
+  assert.ok(seen > 2 && seen < 3, 'the water is out for ' + seen + ' s');
+  const open = GATE.look(g, t0 + GATE.BURST);
+  assert.deepEqual([open.phase, open.surface, open.hole, open.plume], ['open', 1, 0, null]);
+  assert.ok(GATE.look(g, t0 + 20).churn < 1e-3);
+});
+
+test('a tap while the gate is at work changes nothing, and one on the open gate shuts it', () => {
+  const { g } = gateOf(9);
+  GATE.tap(g, 3);
+  const first = [...g.symbols],
+    was = JSON.stringify(g);
+  for (const t of [3.1, 6, 3 + GATE.DIALED + 0.2, 3 + DIALED_AT - 0.1]) {
+    assert.equal(GATE.tap(g, t), 0);
+    assert.equal(JSON.stringify(g), was);
+  }
+  const t1 = 3 + DIALED_AT + 5;
+  assert.ok(GATE.tap(g, t1) > 0);
+  assert.equal(phaseOf(g, t1 + 0.1), 'shutting');
+  assert.equal(GATE.tap(g, t1 + 0.5), 0);
+  let before = 1;
+  for (let x = 0; x <= GATE.SHUT; x += 0.05) {
+    const { surface } = GATE.look(g, t1 + x);
+    assert.ok(surface <= before);
+    before = surface;
+  }
+  const o = GATE.look(g, t1 + GATE.SHUT + 0.01);
+  assert.ok(o.phase === 'dark' && !o.surface && o.chevrons.every((c) => !c));
+  /* again, also while it is only just being set turning: the picture goes on from where it is */
+  const t2 = t1 + GATE.SHUT + 0.6,
+    [angle, speed, ring] = [GATE.angle(g, t2), GATE.speed(g, t2), GATE.look(g, t2).ring];
+  assert.ok(Math.abs(speed) > 0 && Math.abs(speed) < Math.abs(g.rate));
+  assert.ok(GATE.tap(g, t2) > 0);
+  assert.ok(
+    Math.abs(GATE.angle(g, t2) - angle) < 1e-9 && Math.abs(GATE.speed(g, t2) - speed) < 1e-9,
+  );
+  assert.ok(Math.abs(Math.sin((GATE.look(g, t2).ring - ring) / 2)) < 1e-9);
+  assert.notDeepEqual(g.symbols, first);
+});
+
+test('with reduced motion the gate stands still, and its surface only fades', () => {
+  const { g } = gateOf(5);
+  GATE.step(g, 3, 1 / 60, true, true);
+  const pose = GATE.pose(g, 3),
+    still = (t) => {
+      const o = GATE.look(g, t);
+      assert.deepEqual(GATE.pose(g, t), pose);
+      assert.deepEqual([o.plume, o.spin, o.ring, o.hole, GATE.thrust(g, t)], [null, 0, 0, 0, 0]);
+      return o.surface;
+    };
+  assert.equal(still(9), 0);
+  assert.equal(GATE.tap(g, 10), GATE.FADE);
+  assert.ok(still(10.4) > 0.3 && still(10.4) < 0.7);
+  assert.equal(GATE.tap(g, 10.4), 0);
+  assert.equal(still(12), 1);
+  assert.equal(GATE.tap(g, 12), GATE.FADE);
+  assert.ok(still(12.4) > 0.3 && still(12.4) < 0.7);
+  assert.equal(still(14), 0);
+  /* the setting changed in any state: what is there stays, and it can go on from there */
+  for (const t of [1, 4, 6, 5 + GATE.DIALED + 0.6, 30]) {
+    const { g } = gateOf(5);
+    if (t > 1) GATE.tap(g, 2);
+    const a = GATE.look(g, t),
+      p = GATE.pose(g, t);
+    GATE.step(g, t, 1 / 60, true, true);
+    const b = GATE.look(g, t);
+    assert.ok(Math.abs(a.surface - b.surface) < 1e-9 && Math.abs(a.ring - b.ring) < 1e-9);
+    assert.deepEqual(GATE.pose(g, t), p);
+    const late = GATE.look(g, t + 2);
+    assert.equal(late.surface, t > 1 ? 1 : 0);
+    GATE.step(g, t + 2, 1 / 60, false, false);
+    assert.equal(phaseOf(g, t + 2), t > 1 ? 'open' : 'dark');
+    assert.ok(Math.abs(GATE.look(g, t + 2).ring - late.ring) < 1e-9);
+    assert.deepEqual(GATE.pose(g, t + 2), p);
+    assert.ok(GATE.tap(g, t + 9) > 0);
+  }
+});
+
+test('Reduce flashing dims the jets and the plume, and nothing of the gate flashes more than three times a second', () => {
+  /* how often a light comes on in any one second */
+  const most = (f) => {
+    const on = [];
+    for (let t = 0, low = f(0), up = false; t < 30; t += 1 / 120) {
+      const v = f(t);
+      if (up ? v < low * 0.8 : v > low + 0.1) {
+        if (!up) on.push(t);
+        up = !up;
+        low = v;
+      } else low = up ? Math.max(low, v) : Math.min(low, v);
+    }
+    return Math.max(0, ...on.map((t) => on.filter((x) => x >= t && x < t + 1).length));
+  };
+  const peak = {};
+  for (const calm of [0, 1]) {
+    const { g } = gateOf(3);
+    g.calm = calm;
+    GATE.tap(g, 1);
+    const u = (t) => GATE.uniforms(g, t);
+    const lights = {
+      jets: (t) => Math.abs(u(t).body.uJt[0]),
+      plume: (t) => u(t).plume?.light ?? 0,
+      glow: (t) => u(t).light,
+      ...Object.fromEntries(g.chevrons.map((c) => ['chevron ' + c, (t) => u(t).body.uCh[c]])),
+    };
+    for (const [name, f] of Object.entries(lights)) {
+      assert.ok(most(f) <= 3, name + ' flashes ' + most(f) + ' times in a second');
+      (peak[name] ??= []).push(Math.max(...Array.from({ length: 900 }, (_, i) => f(i / 60))));
+    }
+    const { light } = u(1 + GATE.DIALED + 0.45).plume;
+    (peak.early ??= []).push(light);
+  }
+  for (const name of ['jets', 'plume', 'early'])
+    assert.ok(peak[name][1] < 0.7 * peak[name][0], name + ' is as bright as ever');
+});
+
 test('every warp names transitions that exist, and ids are unique', () => {
   assert.equal(new Set(WARPS.map((w) => w.id)).size, WARPS.length);
   for (const w of WARPS)
@@ -743,4 +1030,97 @@ test('nobody flies into anything in the trench', () => {
               );
         }
       });
+});
+
+/** An engine that has arrived at a place of that kind, and a tap on its first set piece. */
+function arrive(kind, cfg = {}) {
+  const fake = fakeEngine({ chance: 0.37 }),
+    { engine, frame } = fake;
+  Object.assign(engine.cfg, { kind, warpDur: 0.1, hold: 1, ...cfg });
+  engine.start();
+  for (let i = 0; i < 4000 && engine.st.phase !== 'loc'; i++) frame();
+  assert.equal(engine.st.phase, 'loc');
+  const [x, y, z] = engine.st.world.props[0].pos,
+    wide = (0.44 * 1920) / 1080;
+  const tap = () => engine.tap(960 * (1 - x / z / wide), 540 * (1 + y / z / 0.44)),
+    fly = (seconds) => {
+      for (let i = 0; i < seconds * 60; i++) frame();
+    };
+  return { ...fake, tap, fly };
+}
+
+test('the gate answers every tap, and the place lasts until it has all been seen', () => {
+  const { engine, tap, fly, made } = arrive('gate'),
+    { st } = engine,
+    g = st.world.fx.gate;
+  assert.ok(
+    made.some((p) => p.text.includes(WARP_OBJECTS.plume.fs)),
+    'the plume is compiled only when it is needed',
+  );
+  const phase = () => GATE.look(g, st.since).phase;
+  for (const [seconds, now] of [
+    [0, 'dialing'],
+    [5, 'dialing'],
+    [GATE.DIALED - 4.5, 'burst'],
+    [3, 'open'],
+  ]) {
+    fly(seconds);
+    assert.equal(tap(), true);
+    if (now !== 'open') assert.equal(phase(), now);
+    assert.equal(st.phase, 'loc', 'left while it was ' + now);
+  }
+  assert.equal(phase(), 'shutting');
+  fly(GATE.SHUT + 0.2);
+  assert.equal(st.phase, 'loc');
+  assert.equal(tap(), true);
+  assert.equal(phase(), 'dialing');
+  /* then it goes by itself */
+  fly(GATE.DIALED + GATE.BURST + 2);
+  assert.equal(st.phase, 'loc');
+  assert.equal(phase(), 'open');
+  fly(4);
+  assert.notEqual(st.phase, 'loc');
+});
+
+test('a gate can be left at any moment', () => {
+  for (const wait of [0, 0.5, 4, GATE.DIALED + 0.1, GATE.DIALED + 1, GATE.DIALED + 4]) {
+    const { engine, tap, fly } = arrive('gate', { hold: 1e9 });
+    if (wait) tap();
+    fly(wait);
+    engine.engage();
+    assert.equal(engine.st.phase, 'enter', 'waits, ' + wait + ' s after the tap');
+    fly(12);
+    assert.notEqual(engine.st.world.fx.gate.mode, 'dial', 'the next gate is not a new one');
+  }
+});
+
+test('with reduced motion a tap still answers at the gate, and nowhere else', () => {
+  const { engine, tap, fly } = arrive('gate', { reduce: true, hold: 1e9 });
+  const g = engine.st.world.fx.gate;
+  assert.equal(engine.tap(1, 1), false);
+  assert.equal(tap(), true);
+  fly(1);
+  assert.equal(GATE.look(g, engine.st.since).surface, 1);
+  assert.equal(tap(), true);
+  fly(1);
+  assert.equal(GATE.look(g, engine.st.since).surface, 0);
+  assert.equal(arrive('battle', { reduce: true, hold: 1e9 }).tap(), false);
+});
+
+test('a battle station and a ringed station answer as before', () => {
+  const a = arrive('battle', { hold: 1e9 });
+  a.fly(1);
+  assert.equal(a.tap(), true);
+  assert.ok(a.engine.st.world.fx.fire > 0 && !a.engine.st.world.fx.gate);
+  for (let i = 0; i < 20; i++) {
+    const b = arrive('starbase', { hold: 1e9 }),
+      { props, fx } = b.engine.st.world;
+    if (props[0].id !== 'ringbase') continue;
+    const was = fx.open;
+    b.fly(3);
+    assert.equal(b.tap(), true);
+    assert.equal(fx.open, true);
+    assert.equal(fx.at > 0, !was);
+    return;
+  }
 });
