@@ -2252,7 +2252,7 @@
       },
       sky(b, tn) {
         const V = {
-          uAxis: [-b[6], -b[7], -b[8]],
+          uAxis: [0, 0, -1], // as the camera sees it, not as the world does: see pr() in shaders.js
           uBasis: b,
           uTan: tn,
           uRes: [W, H],
